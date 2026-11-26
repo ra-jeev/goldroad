@@ -72,3 +72,11 @@ test('a road stored before route ids still finds its routes', async () => {
   await redis.set('gold:2026-11-20:classic', JSON.stringify([[0, 1]]));
   expect(await getGoldRoutes('2026-11-20', 'classic')).toEqual([[0, 1]]);
 });
+
+test('an old counter too far back still never repeats a number', async () => {
+  await redis.set('roadno:2025-10-21', '5');
+  await redis.set('roadno:count', '5');
+  // 401 days later, past the lookback.
+  expect(await getOrCreateRoadNo('2026-11-26')).toBe(6);
+  expect(await getOrCreateRoadNo('2026-11-27')).toBe(7);
+});
