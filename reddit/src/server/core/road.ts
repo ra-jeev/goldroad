@@ -98,12 +98,15 @@ const MIGRATION_LOOKBACK_DAYS = 400;
  * install that numbered days with the old counter anchors on the latest day
  * that counter numbered, so every old number stays, a day missed at the
  * change keeps its number unused, and no new day can repeat an old number.
+ * If that day is past the lookback, today takes the counter's next number.
  */
 async function firstRoadDay(day: string): Promise<string> {
   const known = await redis.get(FIRST_DAY_KEY);
   if (known) return known;
-  const anchor = Number((await redis.get(ROAD_COUNT_KEY)) ?? 0) > 0 ? await latestNumberedDay(day) : null;
-  const first = anchor ? shiftDay(anchor.day, 1 - anchor.roadNo) : day;
+  const count = Number((await redis.get(ROAD_COUNT_KEY)) ?? 0);
+  const anchor = count > 0 ? await latestNumberedDay(day) : null;
+  // Old numbers too far back to find: go on after the counter's last number.
+  const first = anchor ? shiftDay(anchor.day, 1 - anchor.roadNo) : shiftDay(day, -count);
   await redis.set(FIRST_DAY_KEY, first, { nx: true });
   return (await redis.get(FIRST_DAY_KEY)) ?? first;
 }
