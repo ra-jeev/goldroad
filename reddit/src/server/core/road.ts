@@ -3,16 +3,24 @@ import { generatePuzzle } from '#game/server/utils/puzzleGenerator';
 import type { Board } from '#game/shared/types/game';
 import type { PublicRoad, RoadMode } from '../../shared/api';
 import { communityPick, shapeFor } from './community';
+import { DAY_MS } from './day';
 
 /** Public board and target. Safe to send to any client. */
 const roadKey = (day: string, mode: RoadMode) => `road:${day}:${mode}`;
-/** Gold routes. Server only, never returned by an /api/ endpoint. */
-const goldKey = (day: string, mode: RoadMode) => `gold:${day}:${mode}`;
-/** Day → road number, and the running count of road days. */
+/**
+ * Gold routes. Server only, never returned by an /api/ endpoint. Each made
+ * board writes its routes under its own id; the stored road names the id.
+ * Roads stored before ids have their routes under the plain key.
+ */
+const goldKey = (day: string, mode: RoadMode, id?: string) => (id ? `gold:${day}:${mode}:${id}` : `gold:${day}:${mode}`);
+/** Day → road number, kept from the old counter (and '0' for test roads). */
 const roadNoKey = (day: string) => `roadno:${day}`;
+/** The old running count of road days. Read once, to carry its numbers on. */
 const ROAD_COUNT_KEY = 'roadno:count';
+/** The day of road #1. Written once, and never changed. */
+const FIRST_DAY_KEY = 'roadno:first';
 
-type StoredRoad = { board: Board; target: number };
+type StoredRoad = { board: Board; target: number; goldId?: string };
 
 export class RoadGenerationError extends Error {}
 
@@ -47,60 +55,53 @@ async function ensureRoad(day: string, mode: RoadMode): Promise<StoredRoad> {
     generatePuzzle(mode);
   if (!puzzle) throw new RoadGenerationError(`No ${mode} road for ${day}`);
 
-  // One transaction writes the board and its gold routes together, so a
-  // board never goes live without the routes its hints need. The first
-  // caller wins; a later one reads the winner's road back.
-  const road: StoredRoad = { board: puzzle.board, target: puzzle.maxScore };
-  const tx = await redis.watch(roadKey(day, mode));
-  if (!(await redis.get(roadKey(day, mode)))) {
-    await tx.multi();
-    await tx.set(goldKey(day, mode), JSON.stringify(puzzle.optimalPaths));
-    await tx.set(roadKey(day, mode), JSON.stringify(road));
-    const done = await tx.exec();
-    if (done !== null && done.length > 0) return road;
-  } else {
-    await tx.unwatch();
-  }
+  // The routes go first, under this board's own id. Then one nx write makes
+  // the board live, naming those routes, so a live board always has its
+  // routes. The first caller wins; a later one drops its own routes and
+  // reads the winner's road back.
+  const goldId = crypto.randomUUID();
+  await redis.set(goldKey(day, mode, goldId), JSON.stringify(puzzle.optimalPaths));
+  const road: StoredRoad = { board: puzzle.board, target: puzzle.maxScore, goldId };
+  if (await redis.set(roadKey(day, mode), JSON.stringify(road), { nx: true })) return road;
+  await redis.del(goldKey(day, mode, goldId));
   const winner = await redis.get(roadKey(day, mode));
   if (!winner) throw new RoadGenerationError(`Lost road write for ${day}`);
   return JSON.parse(winner) as StoredRoad;
 }
 
 export async function getGoldRoutes(day: string, mode: RoadMode): Promise<number[][] | null> {
-  const stored = await redis.get(goldKey(day, mode));
+  const road = await redis.get(roadKey(day, mode));
+  const goldId = road ? (JSON.parse(road) as StoredRoad).goldId : undefined;
+  const stored = await redis.get(goldKey(day, mode, goldId));
   return stored ? (JSON.parse(stored) as number[][]) : null;
 }
 
-/** Marks a day whose road number is being taken. Ends by itself. */
-const NUMBER_CLAIM = 'claim';
-const NUMBER_CLAIM_MS = 10_000;
-
 /**
- * The day's public road number. The first request claims the day, and only
- * then takes the next number, so two first requests at the same time never
- * use up two numbers. Others wait for the number the claimer writes. If the
- * claimer fails, the claim ends by itself and the next request takes over.
+ * The day's public road number: the days since road #1, plus one. It comes
+ * from the date alone, so two requests always agree, and nothing is counted
+ * that a slow or failed request could leave out of step. The only stored
+ * value is the day of road #1, set once with nx. A day with no road (for
+ * example while the app was not installed) keeps its number unused.
  */
 export async function getOrCreateRoadNo(day: string): Promise<number> {
-  const key = roadNoKey(day);
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const existing = await redis.get(key);
-    if (existing && existing !== NUMBER_CLAIM) return Number(existing);
-    if (!existing) {
-      const claimed = await redis.set(key, NUMBER_CLAIM, {
-        nx: true,
-        expiration: new Date(Date.now() + NUMBER_CLAIM_MS),
-      });
-      if (claimed) {
-        const next = await redis.incrBy(ROAD_COUNT_KEY, 1);
-        // A plain set also removes the claim's expiry: the number is for ever.
-        await redis.set(key, String(next));
-        return next;
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new RoadGenerationError(`Could not give ${day} a road number`);
+  const stored = await redis.get(roadNoKey(day));
+  if (stored) return Number(stored);
+  const first = await firstRoadDay(day);
+  return Math.max(1, Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / DAY_MS) + 1);
+}
+
+/**
+ * The day of road #1. A new install starts at the first day it shows. An
+ * install that numbered days with the old counter goes on from it: the day
+ * after the last counted day gets the next number.
+ */
+async function firstRoadDay(day: string): Promise<string> {
+  const known = await redis.get(FIRST_DAY_KEY);
+  if (known) return known;
+  const counted = Number((await redis.get(ROAD_COUNT_KEY)) ?? 0);
+  const first = new Date(Date.parse(`${day}T00:00:00Z`) - counted * DAY_MS).toISOString().slice(0, 10);
+  await redis.set(FIRST_DAY_KEY, first, { nx: true });
+  return (await redis.get(FIRST_DAY_KEY)) ?? first;
 }
 
 function toPublic(day: string, roadNo: number, mode: RoadMode, road: StoredRoad): PublicRoad {

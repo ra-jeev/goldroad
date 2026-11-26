@@ -15,7 +15,7 @@ export function shortDayLabel(day: string): string {
   return `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The day before a "YYYY-MM-DD" day key. */
 export function previousDay(day: string): string {
