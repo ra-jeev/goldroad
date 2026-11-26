@@ -297,9 +297,13 @@ final class DailyRoadModel {
         sound.prepare()
         resumeClock()
         // Home's answer, or Home's request still on its way: either way, no second request.
+        // At rollover Home can hand over a closed road while its refresh is running; wait for that refresh.
+        func isOpen(_ day: ClassicRoadClient.RoadDay?) -> Bool {
+            day?.classic.map { !$0.isExpired(at: Date()) } == true
+        }
         var day = prefetched.take()
-        if day == nil, let pending = RoadDayStore.pending { day = try? await pending.value }
-        if let day, day.classic.map({ !$0.isExpired(at: Date()) }) == true {
+        if !isOpen(day), let pending = RoadDayStore.pending, let fresh = try? await pending.value { day = fresh }
+        if let day, isOpen(day) {
             apply(day)
             isLoading = false
         } else {
