@@ -50,12 +50,16 @@ final class DailyRoadModel {
     /// Today's road as Home last fetched it. Used once, on the first load, so the board
     /// opens without a second fetch of the same road.
     @ObservationIgnored private var prefetched: ClassicRoadClient.RoadDay?
+    /// Home's road request still on its way, if any. Tests pass one that returns nil.
+    @ObservationIgnored private let sharedRequest: @MainActor () -> Task<ClassicRoadClient.RoadDay, Error>?
 
     init(startMode: RoadMode? = nil, prefetched: ClassicRoadClient.RoadDay? = nil,
-         defaults: UserDefaults = .standard, client: ClassicRoadClient = ClassicRoadClient()) {
+         defaults: UserDefaults = .standard, client: ClassicRoadClient = ClassicRoadClient(),
+         sharedRequest: @escaping @MainActor () -> Task<ClassicRoadClient.RoadDay, Error>? = { RoadDayStore.pending }) {
         self.defaults = defaults
         self.client = client
         self.prefetched = prefetched
+        self.sharedRequest = sharedRequest
         requestedMode = startMode
         mode = startMode ?? defaults.string(forKey: "roadMode").flatMap(RoadMode.init(rawValue:)) ?? .classic
     }
@@ -298,12 +302,16 @@ final class DailyRoadModel {
         resumeClock()
         // Home's answer, or Home's request still on its way: either way, no second request.
         // At rollover Home can hand over a closed road while its refresh is running; wait for that refresh.
-        func isOpen(_ day: ClassicRoadClient.RoadDay?) -> Bool {
-            day?.classic.map { !$0.isExpired(at: Date()) } == true
-        }
         var day = prefetched.take()
-        if !isOpen(day), let pending = RoadDayStore.pending, let fresh = try? await pending.value { day = fresh }
-        if let day, isOpen(day) {
+        var fresh = false
+        if !Self.usesHandedDay(day, fresh: false, installed: client.installedVersion),
+           let pending = sharedRequest(), let answer = try? await pending.value {
+            day = answer
+            fresh = true
+        }
+        if let day, Self.usesHandedDay(day, fresh: fresh, installed: client.installedVersion) {
+            now = Date()
+            if roadExpired { clearInteraction() }
             apply(day)
             isLoading = false
         } else {
@@ -362,6 +370,16 @@ final class DailyRoadModel {
             guard !Task.isCancelled else { return }
             notice = "Couldn’t check for today’s road. Try again when you’re online."
         }
+    }
+
+    /// Whether the board can use a day Home handed over instead of asking the server.
+    /// A fresh answer is always used, so an update-required answer (it has no board)
+    /// still shows the update prompt. An older answer is used only while its road is
+    /// open, or when it says an update is required.
+    nonisolated static func usesHandedDay(_ day: ClassicRoadClient.RoadDay?, fresh: Bool, installed: String,
+                                          now: Date = Date()) -> Bool {
+        guard let day else { return false }
+        return fresh || day.classic.map { !$0.isExpired(at: now) } == true || day.requiresUpdate(installed: installed)
     }
 
     /// Applies a fetched day: the road, its schedule and the minimum app version.

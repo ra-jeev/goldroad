@@ -631,8 +631,12 @@ extension ContractTests {
         let road = ClassicRoad(gameNo: 105, maxScore: 9, playableAt: formatter.string(from: Date()),
                                board: board, nextGameAt: formatter.string(from: prefetchedCutoff))
         let day = ClassicRoadClient.RoadDay(classic: road, expedition: nil)
-        let model = DailyRoadModel(prefetched: day, defaults: defaults, client: ClassicRoadClient(session: session))
+        // The test host's own Home screen may have a road request running; keep it out of this board.
+        let model = DailyRoadModel(prefetched: day, defaults: defaults, client: ClassicRoadClient(session: session),
+                                   sharedRequest: { nil })
         let load = Task { await model.loadRoad(isActive: true) }
+        // Give the load time to start (isLoading is false before it does), then wait while it runs.
+        try await Task.sleep(for: .milliseconds(200))
         for _ in 0..<40 where model.isLoading {
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -679,6 +683,19 @@ extension ContractTests {
         let road = ClassicRoad(gameNo: 106, maxScore: 9, playableAt: formatter.string(from: Date()),
                                board: board, nextGameAt: formatter.string(from: cutoff))
         return ClassicRoadClient.RoadDay(classic: road, expedition: road)
+    }
+
+    /// The board uses Home's answer for an open road, an update-required answer, or any fresh answer.
+    @MainActor func testBoardUsesHandedDay() {
+        let open = savedDay(cutoff: Date().addingTimeInterval(3600))
+        let closed = savedDay(cutoff: Date().addingTimeInterval(-60))
+        let update = ClassicRoadClient.RoadDay(classic: nil, expedition: nil,
+                                               minClientVersion: .init(ios: "99.0.0", android: "99.0.0"))
+        XCTAssertTrue(DailyRoadModel.usesHandedDay(open, fresh: false, installed: "1.0.1"))
+        XCTAssertFalse(DailyRoadModel.usesHandedDay(closed, fresh: false, installed: "1.0.1"))
+        XCTAssertTrue(DailyRoadModel.usesHandedDay(update, fresh: false, installed: "1.0.1"))
+        XCTAssertTrue(DailyRoadModel.usesHandedDay(closed, fresh: true, installed: "1.0.1"))
+        XCTAssertFalse(DailyRoadModel.usesHandedDay(nil, fresh: false, installed: "1.0.1"))
     }
 
     /// Home keeps today's road on the device and uses it until the road closes.
