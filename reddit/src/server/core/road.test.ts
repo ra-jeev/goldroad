@@ -40,6 +40,22 @@ test('an install from the old counter goes on from its numbers', async () => {
   expect(await redis.get('roadno:first')).toBe('2026-11-25');
 });
 
+test('a day missed at the change keeps its number unused', async () => {
+  await redis.set('roadno:2026-11-25', '1');
+  await redis.set('roadno:2026-11-26', '2');
+  await redis.set('roadno:count', '2');
+  expect(await getOrCreateRoadNo('2026-11-28')).toBe(4);
+  expect(await redis.get('roadno:first')).toBe('2026-11-25');
+});
+
+test('a number the old counter skipped is never given twice', async () => {
+  await redis.set('roadno:2026-11-25', '1');
+  await redis.set('roadno:2026-11-26', '3');
+  await redis.set('roadno:count', '3');
+  expect(await getOrCreateRoadNo('2026-11-27')).toBe(4);
+  expect(await getOrCreateRoadNo('2026-11-25')).toBe(1);
+});
+
 test('a test road keeps number 0', async () => {
   await redis.set('roadno:2000-01-02', '0');
   expect(await getOrCreateRoadNo('2000-01-02')).toBe(0);
