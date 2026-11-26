@@ -90,18 +90,38 @@ export async function getOrCreateRoadNo(day: string): Promise<number> {
   return Math.max(1, Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / DAY_MS) + 1);
 }
 
+/** How far back a migration looks for a day the old counter numbered. */
+const MIGRATION_LOOKBACK_DAYS = 400;
+
 /**
  * The day of road #1. A new install starts at the first day it shows. An
- * install that numbered days with the old counter goes on from it: the day
- * after the last counted day gets the next number.
+ * install that numbered days with the old counter anchors on the latest day
+ * that counter numbered, so every old number stays, a day missed at the
+ * change keeps its number unused, and no new day can repeat an old number.
  */
 async function firstRoadDay(day: string): Promise<string> {
   const known = await redis.get(FIRST_DAY_KEY);
   if (known) return known;
-  const counted = Number((await redis.get(ROAD_COUNT_KEY)) ?? 0);
-  const first = new Date(Date.parse(`${day}T00:00:00Z`) - counted * DAY_MS).toISOString().slice(0, 10);
+  const anchor = Number((await redis.get(ROAD_COUNT_KEY)) ?? 0) > 0 ? await latestNumberedDay(day) : null;
+  const first = anchor ? shiftDay(anchor.day, 1 - anchor.roadNo) : day;
   await redis.set(FIRST_DAY_KEY, first, { nx: true });
   return (await redis.get(FIRST_DAY_KEY)) ?? first;
+}
+
+/** The latest day before `day` with a number from the old counter. */
+async function latestNumberedDay(day: string): Promise<{ day: string; roadNo: number } | null> {
+  const BATCH = 50;
+  for (let back = 1; back <= MIGRATION_LOOKBACK_DAYS; back += BATCH) {
+    const days = Array.from({ length: BATCH }, (_, i) => shiftDay(day, -(back + i)));
+    const numbers = await redis.mGet(days.map(roadNoKey));
+    const found = numbers.findIndex((value) => Number(value ?? 0) > 0);
+    if (found >= 0) return { day: days[found]!, roadNo: Number(numbers[found]) };
+  }
+  return null;
+}
+
+function shiftDay(day: string, days: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
 function toPublic(day: string, roadNo: number, mode: RoadMode, road: StoredRoad): PublicRoad {
