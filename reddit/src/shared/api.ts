@@ -22,7 +22,7 @@ export type RoadPostData = {
   target: number;
   rows: number;
   cols: number;
-  tiles: number[];
+  /** No coin values: the feed must not give a head start before the clock runs. */
   start: number;
   end: number;
   /** The community option this Sunday road was made with. */

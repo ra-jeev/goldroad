@@ -61,7 +61,6 @@ async function createDailyPost(day: string, test: boolean): Promise<DailyPostRes
     target: road.target,
     rows: board.rows,
     cols: board.cols,
-    tiles: board.tiles,
     start: board.start,
     end: board.end,
     ...(pick ? { community: pick.label } : {}),

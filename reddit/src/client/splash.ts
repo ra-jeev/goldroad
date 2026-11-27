@@ -33,11 +33,11 @@ if (data) {
   }
   if (board) {
     board.style.gridTemplateColumns = `repeat(${data.cols}, auto)`;
-    data.tiles.forEach((_value, id) => {
+    for (let id = 0; id < data.rows * data.cols; id += 1) {
       const tile = document.createElement('span');
       tile.className = 'mini-tile';
-      // No coin values here: a player could solve the road in the feed
-      // before the clock starts. The play board shows them.
+      // No coin values: the post does not carry them, so no one can work on
+      // the road in the feed before the clock starts.
       if (id === data.start) {
         tile.classList.add('start');
         tile.append(marker('start'));
@@ -47,7 +47,7 @@ if (data) {
         tile.append(marker('end'));
       }
       board.append(tile);
-    });
+    }
   }
 }
 
