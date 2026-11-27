@@ -54,7 +54,7 @@ test('numbers road days in order', async () => {
   expect(aExpedition.roadNo).toBe(1);
 }, SLOW);
 
-test('daily post is created once and carries the board in postData', async () => {
+test('daily post is created once and carries the board shape but no coin values in postData', async () => {
   const spy = vi.spyOn(reddit, 'submitCustomPost');
 
   const first = await ensureDailyPost('2026-11-24');
@@ -70,7 +70,8 @@ test('daily post is created once and carries the board in postData', async () =>
   expect(options.entry).toBe('default');
 
   const postData = options.postData as RoadPostData;
-  expect(postData.tiles).toEqual(road.board.tiles);
+  expect(postData).toMatchObject({ rows: road.board.rows, cols: road.board.cols, start: road.board.start, end: road.board.end });
+  expect(postData).not.toHaveProperty('tiles');
   expect(JSON.stringify(postData).length).toBeLessThan(2048);
 
   expect(await dayForPost(first.postId)).toBe('2026-11-24');

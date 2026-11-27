@@ -78,6 +78,10 @@ function fail(c: Context, error: unknown) {
   throw error;
 }
 
+function ignoreLocked(error: unknown) {
+  if (!(error instanceof RunError && error.status === 403)) throw error;
+}
+
 api.get('/road', async (c) => {
   try {
     const mode: RoadMode = ModeSchema.catch('classic').parse(c.req.query('mode'));
@@ -85,12 +89,17 @@ api.get('/road', async (c) => {
     const road = await getOrCreateRoad(day, mode);
     const { userId } = context;
     if (userId) await markSeen(userId);
+    const playedBefore = userId ? await hasPlayed(userId, mode) : false;
+    // The board goes out in this response, so the clock starts here. Only a
+    // player new to this mode sees the guide first: their clock starts when
+    // they close it (/open). A locked Expedition has no clock to start.
+    if (userId && playedBefore) await openRoad(userId, day, mode).catch(ignoreLocked);
     const run = userId ? await getRun(userId, day, mode) : null;
     return c.json<RoadResponse>({
       road,
       username: context.username ?? null,
       run,
-      playedBefore: userId ? await hasPlayed(userId, mode) : false,
+      playedBefore,
       standing: await standingFor(day, mode, run),
       ballot: await getBallot(userId ?? null),
       community: await communityPick(day),
