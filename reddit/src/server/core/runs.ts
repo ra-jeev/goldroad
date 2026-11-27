@@ -88,7 +88,7 @@ export async function isCounted(userId: string, day: string, mode: RoadMode): Pr
 }
 
 /** Expedition opens once Classic is solved, as on the website. */
-async function assertModeOpen(userId: string, day: string, mode: RoadMode) {
+export async function assertModeOpen(userId: string, day: string, mode: RoadMode) {
   if (mode === 'classic') return;
   const classic = await read(userId, day, 'classic');
   if (classic.solvedAttempt === undefined) throw new RunError(403, 'Solve Classic first');

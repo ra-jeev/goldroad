@@ -61,6 +61,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         </article>
       </div>
 
+      <p class="clock-note">Your time starts when the board opens. It keeps running if you leave the road and come back.</p>
+
       <button ref="start" type="button" class="play" @click="emit('close')">Play today's road</button>
     </section>
   </div>
@@ -90,7 +92,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   max-height: calc(100dvh - 24px);
   box-sizing: border-box;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   gap: 10px;
   padding: 18px 14px 14px;
   border: 1px solid rgb(var(--color-gold-rgb) / 0.4);
@@ -99,6 +101,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   color: var(--color-gold);
   text-align: center;
   box-shadow: 0 -8px 32px rgb(0 0 0 / 0.5);
+}
+
+.clock-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--color-gold-muted);
 }
 
 .close {

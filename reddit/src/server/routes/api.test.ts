@@ -1,0 +1,44 @@
+import { createDevvitTest } from '@devvit/test/server/vitest';
+import { expect, vi } from 'vitest';
+import { utcDay } from '../core/day';
+import { redis } from '@devvit/web/server';
+import { getRun } from '../core/runs';
+import { remember } from '../core/userIndex';
+
+// The test host gives no post. Give the routes one, and keep the rest of the
+// real request context.
+vi.mock('@devvit/web/server', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@devvit/web/server')>();
+  const context = new Proxy(real.context, {
+    get: (target, prop) => (prop === 'postId' ? 't3_route' : Reflect.get(target, prop)),
+  });
+  return { ...real, context };
+});
+
+const { api } = await import('./api');
+
+const test = createDevvitTest();
+const DAY = utcDay();
+
+test('a signed-in player gets no Expedition board before solving Classic', async ({ userId }) => {
+  const response = await api.request('/road?mode=expedition');
+  expect(response.status).toBe(403);
+  expect(JSON.stringify(await response.json())).not.toContain('tiles');
+  expect(await getRun(userId, DAY, 'expedition')).toMatchObject({ attempts: 0 });
+});
+
+test('a returning player gets the Classic board and the clock starts with it', async ({ userId }) => {
+  await remember(userId, `run:${userId}:2000-01-01:classic`);
+  const response = await api.request('/road?mode=classic');
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { road: { board: { tiles: number[] } }; playedBefore: boolean };
+  expect(body.road.board.tiles.length).toBeGreaterThan(0);
+  expect(body.playedBefore).toBe(true);
+  expect(await redis.hGet(`run:${userId}:${DAY}:classic`, 'firstStartMs')).toBeDefined();
+});
+
+test('a new player gets the board, and the clock waits for the guide to close', async ({ userId }) => {
+  const response = await api.request('/road?mode=classic');
+  expect(response.status).toBe(200);
+  expect(await redis.hGet(`run:${userId}:${DAY}:classic`, 'firstStartMs')).toBeUndefined();
+});

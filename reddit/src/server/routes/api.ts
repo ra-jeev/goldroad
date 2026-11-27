@@ -29,6 +29,7 @@ import {
   type Player,
   RunError,
   saveComment,
+  assertModeOpen,
   openRoad,
   startTry,
   useHint,
@@ -78,22 +79,21 @@ function fail(c: Context, error: unknown) {
   throw error;
 }
 
-function ignoreLocked(error: unknown) {
-  if (!(error instanceof RunError && error.status === 403)) throw error;
-}
-
 api.get('/road', async (c) => {
   try {
     const mode: RoadMode = ModeSchema.catch('classic').parse(c.req.query('mode'));
     const day = await postDay();
-    const road = await getOrCreateRoad(day, mode);
     const { userId } = context;
+    // A signed-in player gets the Expedition board only after solving
+    // Classic, so no one can study it before its clock can start.
+    if (userId) await assertModeOpen(userId, day, mode);
+    const road = await getOrCreateRoad(day, mode);
     if (userId) await markSeen(userId);
     const playedBefore = userId ? await hasPlayed(userId, mode) : false;
     // The board goes out in this response, so the clock starts here. Only a
     // player new to this mode sees the guide first: their clock starts when
-    // they close it (/open). A locked Expedition has no clock to start.
-    if (userId && playedBefore) await openRoad(userId, day, mode).catch(ignoreLocked);
+    // they close it (/open).
+    if (userId && playedBefore) await openRoad(userId, day, mode);
     const run = userId ? await getRun(userId, day, mode) : null;
     return c.json<RoadResponse>({
       road,
