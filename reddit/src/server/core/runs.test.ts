@@ -3,7 +3,7 @@ import { createDevvitTest } from '@devvit/test/server/vitest';
 import { expect, vi } from 'vitest';
 import type { PublicRoad } from '../../shared/api';
 import { utcDay } from './day';
-import { finishTry, getRun, startTry, useHint } from './runs';
+import { finishTry, getRun, openRoad, startTry, useHint } from './runs';
 import { deleteUserData } from './userIndex';
 
 const test = createDevvitTest();
@@ -149,4 +149,28 @@ test('all data of a user can be deleted', async () => {
   await deleteUserData(USER);
   expect(await getRun(USER, DAY, 'classic')).toMatchObject({ attempts: 0, solved: false });
   expect(await redis.hKeys(`user:${USER}`)).toEqual([]);
+});
+
+test('the clock starts when the board opens, not on the first step', async () => {
+  const now = vi.spyOn(Date, 'now');
+  try {
+    now.mockReturnValue(1_000_000);
+    await openRoad(USER, DAY, 'classic');
+    now.mockReturnValue(1_030_000);
+    await openRoad(USER, DAY, 'classic');
+    await startTry(USER, DAY, 'classic');
+    now.mockReturnValue(1_090_000);
+    const result = await finishTry(ME, DAY, 'classic', road, WINNING);
+    expect(result.run?.solveSeconds).toBe(90);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test('opening a solved road or a locked expedition starts no clock', async () => {
+  await expect(openRoad(USER, DAY, 'expedition')).rejects.toMatchObject({ status: 403 });
+  await finishTry(ME, DAY, 'classic', road, WINNING);
+  const before = await redis.hGet(`run:${USER}:${DAY}:classic`, 'firstStartMs');
+  await openRoad(USER, DAY, 'classic');
+  expect(await redis.hGet(`run:${USER}:${DAY}:classic`, 'firstStartMs')).toBe(before);
 });

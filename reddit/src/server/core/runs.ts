@@ -95,8 +95,22 @@ async function assertModeOpen(userId: string, day: string, mode: RoadMode) {
 }
 
 /**
- * The first step of a try. Counts the try, and starts the clock on the very
- * first one. A reload that keeps the route on the device does not call this,
+ * The board is on the screen. The clock starts here, not on the first step,
+ * so time spent reading the board before the first move counts. Only the
+ * first call sets it: a reload or a second open does not reset the clock.
+ */
+export async function openRoad(userId: string, day: string, mode: RoadMode): Promise<void> {
+  await assertModeOpen(userId, day, mode);
+  const stored = await read(userId, day, mode);
+  if (stored.solvedAttempt !== undefined) return;
+  const key = runKey(userId, day, mode);
+  await redis.hSetNX(key, 'firstStartMs', String(Date.now()));
+  await remember(userId, key);
+}
+
+/**
+ * The first step of a try. Counts the try. It starts the clock only if the
+ * open request was lost. A reload that keeps the route on the device does not call this,
  * so it neither costs a try nor gives a free one.
  */
 export async function startTry(userId: string, day: string, mode: RoadMode): Promise<PlayerRun> {
