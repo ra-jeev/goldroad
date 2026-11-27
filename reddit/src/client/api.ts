@@ -38,6 +38,8 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 
 export const fetchRoad = (mode: RoadMode) => request<RoadResponse>(`/api/road?mode=${mode}`);
 
+export const postOpen = (mode: RoadMode) => request<{ ok: boolean }>('/api/open', { mode });
+
 export const postStart = (mode: RoadMode) => request<StartResponse>('/api/start', { mode });
 
 export const postHint = (mode: RoadMode, path: number[], guide: number[]) =>

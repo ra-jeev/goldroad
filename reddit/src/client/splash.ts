@@ -33,10 +33,11 @@ if (data) {
   }
   if (board) {
     board.style.gridTemplateColumns = `repeat(${data.cols}, auto)`;
-    data.tiles.forEach((value, id) => {
+    data.tiles.forEach((_value, id) => {
       const tile = document.createElement('span');
       tile.className = 'mini-tile';
-      tile.textContent = String(value);
+      // No coin values here: a player could solve the road in the feed
+      // before the clock starts. The play board shows them.
       if (id === data.start) {
         tile.classList.add('start');
         tile.append(marker('start'));

@@ -11,7 +11,7 @@ import { guideHighlightTiles, hintRevealsNewTile } from '#game/shared/utils/hint
 import type { HintResult } from '#game/shared/types/game';
 import type { Ballot, CommunityPick, Medal, PlayerRun, PublicRoad, ReminderState, RoadMode, Standing } from '../shared/api';
 import { current, isOverTarget, moveTo, replayRoute, startRun, undo, type RunState } from '../shared/run';
-import { ApiError, fetchRoad, postFinish, postHint, postReminder, postStart } from './api';
+import { ApiError, fetchRoad, postFinish, postHint, postOpen, postReminder, postStart } from './api';
 import { showForm, showToast } from '@devvit/web/client';
 import GameBoardHeader from '#game/app/components/GameBoardHeader.vue';
 import ResultCard from './ResultCard.vue';
@@ -150,7 +150,17 @@ function closeGuide() {
   } catch {
     // Storage can be blocked. The guide then shows again next visit.
   }
+  startClock();
   void focusPlay();
+}
+
+/**
+ * The board is on the screen with no guide over it: start the solve clock.
+ * The server keeps the first time only, so calling this again is safe.
+ */
+function startClock() {
+  if (!loggedIn.value || !road.value || hasResult.value || showGuide.value) return;
+  postOpen(road.value.mode).catch((cause) => console.error('open failed', cause));
 }
 
 onMounted(async () => {
@@ -159,6 +169,7 @@ onMounted(async () => {
   await load('classic');
   showResult.value = hasResult.value;
   showGuide.value = !!road.value && !showResult.value && !guideSeen();
+  startClock();
 });
 
 async function load(next: RoadMode) {
@@ -268,6 +279,7 @@ async function selectMode(next: RoadMode) {
     switching.value = false;
   }
   showGuide.value = !hasResult.value && !guideSeen();
+  startClock();
 }
 const switching = ref(false);
 

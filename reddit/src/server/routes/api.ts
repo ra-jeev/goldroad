@@ -29,6 +29,7 @@ import {
   type Player,
   RunError,
   saveComment,
+  openRoad,
   startTry,
   useHint,
 } from '../core/runs';
@@ -98,6 +99,17 @@ api.get('/road', async (c) => {
       // reminders show only in the dev subreddit, where pushes reach the developer.
       reminder: userId && isDevSubreddit() ? await getReminderState(userId) : null,
     });
+  } catch (error) {
+    return fail(c, error);
+  }
+});
+
+api.post('/open', async (c) => {
+  try {
+    const { mode } = ModeBody.parse(await c.req.json());
+    const { userId } = context;
+    if (userId) await openRoad(userId, await postDay(), mode);
+    return c.json({ ok: true });
   } catch (error) {
     return fail(c, error);
   }
