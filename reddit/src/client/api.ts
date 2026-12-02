@@ -2,6 +2,7 @@ import type {
   CommentResponse,
   FinishResponse,
   HintResponse,
+  OpenResponse,
   RoadMode,
   RoadResponse,
   StartResponse,
@@ -20,8 +21,9 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(path: string, body?: unknown, keepalive = false): Promise<T> {
   const response = await fetch(path, {
+    keepalive,
     method: body === undefined ? 'GET' : 'POST',
     headers: {
       Accept: 'application/json',
@@ -38,7 +40,11 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 
 export const fetchRoad = (mode: RoadMode) => request<RoadResponse>(`/api/road?mode=${mode}`);
 
-export const postOpen = (mode: RoadMode) => request<{ ok: boolean }>('/api/open', { mode });
+export const postOpen = (mode: RoadMode) => request<OpenResponse>('/api/open', { mode });
+
+/** Keep the walk in progress on the server. keepalive lets it finish as the page closes. */
+export const postWalk = (mode: RoadMode, path: number[], keepalive = false) =>
+  request<{ ok: boolean }>('/api/walk', { mode, path }, keepalive);
 
 export const postStart = (mode: RoadMode) => request<StartResponse>('/api/start', { mode });
 

@@ -49,10 +49,22 @@ export type PlayerRun = {
   commented: boolean;
   /** True once the solve clock runs: the player pressed Start or took a step. */
   started: boolean;
+  /**
+   * The walk in progress, kept on the server so it survives a closed app, a
+   * new app version (each has its own browser storage) and another device.
+   * Empty when no walk is in progress.
+   */
+  walk: number[];
 };
 
 export type RoadResponse = {
   road: PublicRoad;
+  /**
+   * True while the clock has not started for a signed-in player: the board
+   * then has its shape only, with no coin values and no lanes. /open sends
+   * the full board when the player presses Start.
+   */
+  sealed: boolean;
   username: string | null;
   /** Null when the player is logged out: nothing is saved for them. */
   run: PlayerRun | null;
@@ -87,6 +99,9 @@ export type ModeRequest = { mode: RoadMode };
 export type RouteRequest = { mode: RoadMode; path: number[]; guide?: number[] };
 
 export type StartResponse = { run: PlayerRun | null };
+
+/** The clock is running: the full board, and the run with its start time. */
+export type OpenResponse = { road: PublicRoad; run: PlayerRun | null };
 
 export type HintResponse = {
   hint: HintResult;

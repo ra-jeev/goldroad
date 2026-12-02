@@ -81,3 +81,41 @@ test('the Classic board says when Expedition was left unfinished', async ({ user
   const after = await api.request('/road?mode=classic');
   expect(((await after.json()) as { other: unknown }).other).toMatchObject({ solved: false, started: true });
 });
+
+const post = (path: string, body: unknown) =>
+  api.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+test('before Start the board has no coin values; Start sends the full board', async ({ userId }) => {
+  await remember(userId, `run:${userId}:2000-01-01:classic`);
+  const sealed = (await (await api.request('/road?mode=classic')).json()) as {
+    sealed: boolean;
+    road: { board: { tiles: number[] } };
+  };
+  expect(sealed.sealed).toBe(true);
+  expect(sealed.road.board.tiles.every((value) => value === 0)).toBe(true);
+
+  const opened = (await (await post('/open', { mode: 'classic' })).json()) as {
+    road: { board: { tiles: number[] } };
+    run: { started: boolean };
+  };
+  expect(opened.road.board.tiles.some((value) => value > 0)).toBe(true);
+  expect(opened.run.started).toBe(true);
+
+  const again = (await (await api.request('/road?mode=classic')).json()) as { sealed: boolean };
+  expect(again.sealed).toBe(false);
+});
+
+test('the walk in progress is kept on the server, and a walk of one tile clears it', async ({ userId }) => {
+  const { startRun } = await import('../../shared/run');
+  const opened = (await (await post('/open', { mode: 'classic' })).json()) as {
+    road: { board: Parameters<typeof startRun>[0] };
+  };
+  const board = opened.road.board;
+  const next = [...startRun(board).active][0]!;
+  expect((await post('/walk', { mode: 'classic', path: [board.start, next] })).status).toBe(200);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [board.start, next] });
+
+  expect((await post('/walk', { mode: 'classic', path: [board.start, 99] })).status).toBe(400);
+  expect((await post('/walk', { mode: 'classic', path: [board.start] })).status).toBe(200);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [] });
+});

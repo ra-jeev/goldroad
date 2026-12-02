@@ -11,7 +11,7 @@ import { guideHighlightTiles, hintRevealsNewTile } from '#game/shared/utils/hint
 import type { HintResult } from '#game/shared/types/game';
 import type { Ballot, CommunityPick, Medal, PlayerRun, PublicRoad, ReminderState, RoadMode, Standing } from '../shared/api';
 import { current, isOverTarget, moveTo, replayRoute, startRun, undo, type RunState } from '../shared/run';
-import { ApiError, fetchRoad, postFinish, postHint, postOpen, postReminder, postStart } from './api';
+import { ApiError, fetchRoad, postFinish, postHint, postOpen, postReminder, postStart, postWalk } from './api';
 import { showForm, showToast } from '@devvit/web/client';
 import GameBoardHeader from '#game/app/components/GameBoardHeader.vue';
 import ResultCard from './ResultCard.vue';
@@ -142,6 +142,16 @@ const showGuide = ref(false);
  * only after such a click, so the arrow keys could not work without it.
  */
 const showStart = ref(false);
+/**
+ * The server sent the board's shape only: the clock has not started. The
+ * full board comes from /open when the player presses Start (or closes the
+ * guide), so no one can work on the road before their time runs.
+ */
+const sealed = ref(false);
+/** An /open request is on its way. */
+const opening = ref(false);
+/** The board is covered: the Start screen, or a sealed board under the guide. */
+const covered = computed(() => showStart.value || sealed.value);
 /** Modes opened in this visit, by Start, Continue or closing the guide. */
 const startedModes = new Set<RoadMode>();
 function needsStart(): boolean {
@@ -152,11 +162,36 @@ function needsStart(): boolean {
 const resuming = computed(
   () => !!record.value?.started || tryStarted.value || (run.value?.path.length ?? 1) > 1,
 )
-function pressStart() {
+async function pressStart() {
+  if (opening.value || !(await openBoard())) return;
   showStart.value = false;
   startedModes.add(mode.value);
-  startClock();
   void focusPlay();
+}
+
+/**
+ * Start the clock and get the full board. Needed only for a sealed board:
+ * a started road already has its clock and its board.
+ */
+async function openBoard(): Promise<boolean> {
+  if (!road.value || !sealed.value) return true;
+  const forMode = road.value.mode;
+  opening.value = true;
+  try {
+    const response = await postOpen(forMode);
+    if (mode.value !== forMode) return false;
+    road.value = response.road;
+    record.value = response.run;
+    sealed.value = false;
+    run.value = resumeOrStart(response.road);
+    return true;
+  } catch (cause) {
+    console.error('open failed', cause);
+    showToast('Could not open the road. Try again.');
+    return false;
+  } finally {
+    opening.value = false;
+  }
 }
 /** Modes the server says this player has played before, on any road. */
 const playedBefore = new Set<RoadMode>();
@@ -176,23 +211,22 @@ function closeGuide() {
     // Storage can be blocked. The guide then shows again next visit.
   }
   startedModes.add(mode.value);
-  startClock();
-  void focusPlay();
+  void openAfterSwitch();
 }
 
-/**
- * The board is on the screen with no guide over it: start the solve clock.
- * The server keeps the first time only, so calling this again is safe.
- */
-function startClock() {
-  if (!loggedIn.value || !road.value || hasResult.value || showGuide.value || showStart.value) return;
-  postOpen(road.value.mode).catch((cause) => console.error('open failed', cause));
+/** The player chose to play (closed the guide, or switched mode): open the board. */
+async function openAfterSwitch() {
+  if (await openBoard()) void focusPlay();
+  // The board could not be opened: offer the Start button to try again.
+  else showStart.value = !hasResult.value;
 }
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('focus', onFrameFocus);
   window.addEventListener('blur', onFrameFocus);
+  window.addEventListener('pagehide', sendWalkNow);
+  document.addEventListener('visibilitychange', onVisibility);
   preloadSounds();
   await load('classic');
   // Classic is solved and Expedition was left unfinished: reopen Expedition,
@@ -203,17 +237,24 @@ onMounted(async () => {
     if (classic) kept.classic = classic;
     mode.value = 'expedition';
     await load('expedition');
+    // Expedition did not load: stay on the Classic result, which did.
+    if (error.value && classic) {
+      error.value = null;
+      delete kept.classic;
+      mode.value = 'classic';
+      restore(classic);
+    }
   }
   showResult.value = hasResult.value;
   showGuide.value = !!road.value && !showResult.value && !guideSeen();
   showStart.value = needsStart();
-  startClock();
 });
 
 async function load(next: RoadMode) {
   try {
     const response = await fetchRoad(next);
     road.value = response.road;
+    sealed.value = response.sealed;
     record.value = response.run;
     loggedIn.value = response.run !== null;
     username.value = response.username;
@@ -245,6 +286,7 @@ async function load(next: RoadMode) {
 /** One mode's play state, kept while the other mode is on the board. */
 type ModeState = {
   road: PublicRoad;
+  sealed: boolean;
   record: PlayerRun | null;
   run: RunState;
   tryStarted: boolean;
@@ -263,6 +305,7 @@ function keep(): ModeState | null {
   if (!road.value || !run.value) return null;
   return {
     road: road.value,
+    sealed: sealed.value,
     record: record.value,
     run: run.value,
     tryStarted: tryStarted.value,
@@ -298,18 +341,9 @@ async function selectMode(next: RoadMode) {
   hintKind.value = null;
   saveProblem.value = false;
   mode.value = next;
-  const restore = kept[next];
-  if (restore) {
-    road.value = restore.road;
-    record.value = restore.record;
-    run.value = restore.run;
-    tryStarted.value = restore.tryStarted;
-    solvedBefore.value = restore.solvedBefore;
-    guide.value = restore.guide;
-    standing.value = restore.standing;
-    guestAttempts.value = restore.guestAttempts;
-    guestHints.value = restore.guestHints;
-    guestSolved.value = restore.guestSolved;
+  const saved = kept[next];
+  if (saved) {
+    restore(saved);
     focusPlay();
   } else {
     switching.value = true;
@@ -320,9 +354,26 @@ async function selectMode(next: RoadMode) {
   // The switch was a click inside this frame, so the frame has focus and the
   // player chose to play this mode: no Start screen. The guide still shows
   // to a player new to the mode, and its button starts the clock.
-  if (!showGuide.value) startedModes.add(next);
+  if (!showGuide.value) {
+    startedModes.add(next);
+    void openAfterSwitch();
+  }
   showStart.value = needsStart();
-  startClock();
+}
+
+/** Put a mode's kept play state back on the board. */
+function restore(state: ModeState) {
+  road.value = state.road;
+  sealed.value = state.sealed;
+  record.value = state.record;
+  run.value = state.run;
+  tryStarted.value = state.tryStarted;
+  solvedBefore.value = state.solvedBefore;
+  guide.value = state.guide;
+  standing.value = state.standing;
+  guestAttempts.value = state.guestAttempts;
+  guestHints.value = state.guestHints;
+  guestSolved.value = state.guestSolved;
 }
 const switching = ref(false);
 
@@ -371,6 +422,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('focus', onFrameFocus);
   window.removeEventListener('blur', onFrameFocus);
+  window.removeEventListener('pagehide', sendWalkNow);
+  document.removeEventListener('visibilitychange', onVisibility);
+  sendWalkNow();
   chrome.disconnect();
 });
 
@@ -392,7 +446,7 @@ function onFrameFocus() {
 const hasKeyboard = typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 function resumeOrStart(next: PublicRoad): RunState {
-  const saved = loadRoute(next.day, next.mode);
+  const saved = pickWalk(loadRoute(who(), next.day, next.mode), record.value?.walk ?? []);
   const resumed = saved ? replayRoute(next.board, next.target, saved.path) : null;
   if (saved && resumed && (!resumed.outcome || (resumed.outcome === 'solved' && !solvedBefore.value))) {
     tryStarted.value = saved.started;
@@ -404,7 +458,7 @@ function resumeOrStart(next: PublicRoad): RunState {
   if (saved && resumed?.outcome === 'solved' && solvedBefore.value && loggedIn.value) {
     postFinish(next.mode, saved.path)
       .then((result) => {
-        clearRoute(next.day, next.mode);
+        clearRoute(who(), next.day, next.mode);
         // Show the repaired rank and streak, if this road is still on the board.
         if (road.value?.day !== next.day || road.value.mode !== next.mode) return;
         if (result.run) record.value = result.run;
@@ -413,7 +467,7 @@ function resumeOrStart(next: PublicRoad): RunState {
       .catch((cause) => console.error('solve repair failed', cause));
     return startRun(next.board);
   }
-  clearRoute(next.day, next.mode);
+  clearRoute(who(), next.day, next.mode);
   return startRun(next.board);
 }
 
@@ -538,7 +592,50 @@ const canHint = computed(() => !ended.value && !hinting.value && hintsLeft.value
 function persist() {
   // A practice walk after the solve counts for nothing: keep it only in memory.
   if (!road.value || !run.value || solvedBefore.value) return;
-  saveRoute(road.value.day, road.value.mode, { path: run.value.path, started: tryStarted.value });
+  saveRoute(who(), road.value.day, road.value.mode, { path: run.value.path, started: tryStarted.value });
+  queueWalk(road.value.mode, run.value.path);
+}
+
+/** Saved walks belong to one account. A logged-out player has its own. */
+const who = () => (loggedIn.value && username.value ? `u:${username.value}` : 'guest');
+
+/**
+ * The walk to resume: this device's copy, unless the server has a walk this
+ * device does not (the app was updated, so its storage is new, or the player
+ * walked on another device).
+ */
+function pickWalk(local: { path: number[]; started: boolean } | null, server: number[]) {
+  if (server.length <= 1) return local;
+  if (local && server.every((tile, index) => local.path[index] === tile)) return local;
+  return { path: server, started: true };
+}
+
+// The server copy of the walk. Sent a moment after the last move, at once
+// when the page is hidden or closed, and never for a logged-out player.
+const WALK_DELAY_MS = 800;
+let walkTimer: ReturnType<typeof setTimeout> | null = null;
+let walkToSend: { mode: RoadMode; path: number[] } | null = null;
+function queueWalk(forMode: RoadMode, path: number[]) {
+  if (!loggedIn.value) return;
+  walkToSend = { mode: forMode, path: [...path] };
+  if (walkTimer) clearTimeout(walkTimer);
+  walkTimer = setTimeout(() => sendWalkNow(), WALK_DELAY_MS);
+}
+function sendWalkNow() {
+  if (walkTimer) clearTimeout(walkTimer);
+  walkTimer = null;
+  const walk = walkToSend;
+  walkToSend = null;
+  if (walk) postWalk(walk.mode, walk.path, true).catch((cause) => console.error('walk save failed', cause));
+}
+/** The walk ended: the server clears its copy itself. */
+function dropQueuedWalk() {
+  if (walkTimer) clearTimeout(walkTimer);
+  walkTimer = null;
+  walkToSend = null;
+}
+function onVisibility() {
+  if (document.visibilityState === 'hidden') sendWalkNow();
 }
 
 async function countTry() {
@@ -587,7 +684,8 @@ async function finish() {
   if (!solved) {
     // The device already knows this walk failed (or is a replay). The server
     // only counts it, so the player does not wait for it.
-    clearRoute(day, forMode);
+    clearRoute(who(), day, forMode);
+    dropQueuedWalk();
     const start = pendingStart;
     pendingFinish = (async () => {
       try {
@@ -608,7 +706,7 @@ async function finish() {
   try {
     if (pendingStart) await pendingStart;
     const result = await postFinish(forMode, path);
-    clearRoute(day, forMode);
+    clearRoute(who(), day, forMode);
     unsavedSolve.value = false;
     if (result.run) record.value = result.run;
     if (result.outcome === 'solved' && !solvedBefore.value) {
@@ -666,7 +764,9 @@ function tryAgain() {
   hintKind.value = null;
   saveProblem.value = false;
   unsavedSolve.value = false;
-  clearRoute(road.value.day, road.value.mode);
+  clearRoute(who(), road.value.day, road.value.mode);
+  // A walk given up before its end: the server copy goes too.
+  if (!solvedBefore.value) queueWalk(road.value.mode, run.value.path);
   focusSignal.value += 1;
 }
 
@@ -708,7 +808,7 @@ const ARROWS: Record<string, [number, number]> = {
 function onKeydown(event: KeyboardEvent) {
   if (!road.value || !run.value || event.metaKey || event.ctrlKey || event.altKey) return;
   // A sheet is open over the board. Keys belong to it.
-  if (showGuide.value || showStart.value || (showResult.value && hasResult.value)) return;
+  if (showGuide.value || covered.value || (showResult.value && hasResult.value)) return;
   if (event.key === 'Backspace') {
     event.preventDefault();
     takeBack();
@@ -731,7 +831,7 @@ function onKeydown(event: KeyboardEvent) {
     <p v-if="error" class="notice" role="alert">Could not load the road. {{ error }}</p>
     <p v-else-if="!road || !run" class="notice">{{ UI_COPY.runtime.loadingGame }}</p>
     <template v-else>
-      <div class="topbar">
+      <div class="topbar" :inert="covered">
       <button type="button" class="corner corner--left" aria-label="How to play" @click="showGuide = true">?</button>
       <h1 class="title">GoldRoad <span class="road-no">#{{ road.roadNo }}</span></h1>
       <div class="corner-group">
@@ -788,7 +888,7 @@ function onKeydown(event: KeyboardEvent) {
       </div>
       </div>
 
-      <header ref="headerEl" class="header">
+      <header ref="headerEl" class="header" :inert="covered">
         <p v-if="community" class="community">Community road · {{ community.label }}</p>
         <GameBoardHeader
           :selected-mode="mode"
@@ -809,6 +909,7 @@ function onKeydown(event: KeyboardEvent) {
       </header>
 
       <section
+        :inert="covered"
         class="board-area"
         :style="{ '--cols': road.board.cols, '--rows': road.board.rows }"
       >
@@ -832,7 +933,7 @@ function onKeydown(event: KeyboardEvent) {
         />
       </section>
 
-      <footer ref="footerEl" class="footer">
+      <footer ref="footerEl" class="footer" :inert="covered">
         <p
           class="status"
           :class="{ 'status--solved': run.outcome === 'solved', 'status--hint': hintKind && !run.outcome }"
@@ -915,16 +1016,20 @@ function onKeydown(event: KeyboardEvent) {
         @commented="record && (record = { ...record, commented: true })"
       />
 
-      <HowToPlay v-if="showGuide" :mode="mode" @close="closeGuide" />
-
-      <section v-if="showStart" class="start-screen" aria-labelledby="start-title">
+      <section v-if="covered" class="start-screen" aria-labelledby="start-title">
         <h2 id="start-title" class="start-title">GoldRoad #{{ road.roadNo }}</h2>
         <p class="start-mode">{{ road.mode === 'classic' ? 'Classic' : 'Expedition' }} · Target {{ road.target }}</p>
         <p class="start-note">
           {{ resuming ? 'Your time is still running.' : 'Your time starts when you press Start.' }}
         </p>
-        <button type="button" class="start-button" @click="pressStart">{{ resuming ? 'Continue' : 'Start' }}</button>
+        <button v-if="showStart" type="button" class="start-button" :disabled="opening" @click="pressStart">
+          {{ opening ? 'Opening…' : resuming ? 'Continue' : 'Start' }}
+        </button>
+        <p v-else-if="opening" class="start-note">Opening the road…</p>
       </section>
+
+      <HowToPlay v-if="showGuide" :mode="mode" @close="closeGuide" />
+
     </template>
   </main>
 </template>

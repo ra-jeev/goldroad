@@ -6,6 +6,7 @@ import type {
   ErrorResponse,
   FinishResponse,
   HintResponse,
+  OpenResponse,
   RoadMode,
   RoadResponse,
   PlayerRun,
@@ -17,7 +18,7 @@ import type {
 import { castVote, COMMUNITY_OPTIONS, communityPick, getBallot } from '../core/community';
 import { utcDay } from '../core/day';
 import { dayForPost } from '../core/post';
-import { getGoldRoutes, getOrCreateRoad } from '../core/road';
+import { getGoldRoutes, getOrCreateRoad, sealRoad } from '../core/road';
 import { hasPlayed, markSeen } from '../core/userIndex';
 import { pinnedResultsThread, resultText, ThreadBusyError } from '../core/comments';
 import {
@@ -31,6 +32,7 @@ import {
   saveComment,
   assertModeOpen,
   openRoad,
+  saveWalk,
   startTry,
   useHint,
 } from '../core/runs';
@@ -92,12 +94,15 @@ api.get('/road', async (c) => {
     const road = await getOrCreateRoad(day, mode);
     if (userId) await markSeen(userId);
     const playedBefore = userId ? await hasPlayed(userId, mode) : false;
-    // The clock does not start here. The board stays behind the Start screen
-    // (or the guide) until the player presses its button, and that press
-    // calls /open. The press also gives the game frame keyboard focus.
+    // The clock does not start here. Until it runs, a signed-in player gets
+    // the board's shape only. The Start button (or the guide's button) calls
+    // /open, which starts the clock and sends the full board. The press also
+    // gives the game frame keyboard focus.
     const run = userId ? await getRun(userId, day, mode) : null;
+    const sealed = !!run && !run.solved && !run.started;
     return c.json<RoadResponse>({
-      road,
+      road: sealed ? sealRoad(road) : road,
+      sealed,
       username: context.username ?? null,
       run,
       playedBefore,
@@ -118,7 +123,22 @@ api.post('/open', async (c) => {
   try {
     const { mode } = ModeBody.parse(await c.req.json());
     const { userId } = context;
-    if (userId) await openRoad(userId, await postDay(), mode);
+    const day = await postDay();
+    if (userId) await openRoad(userId, day, mode);
+    const road = await getOrCreateRoad(day, mode);
+    return c.json<OpenResponse>({ road, run: userId ? await getRun(userId, day, mode) : null });
+  } catch (error) {
+    return fail(c, error);
+  }
+});
+
+api.post('/walk', async (c) => {
+  try {
+    const { mode, path } = RouteBody.parse(await c.req.json());
+    const { userId } = context;
+    if (!userId) return c.json({ ok: true });
+    const day = await postDay();
+    await saveWalk(userId, day, mode, await getOrCreateRoad(day, mode), path);
     return c.json({ ok: true });
   } catch (error) {
     return fail(c, error);

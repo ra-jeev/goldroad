@@ -127,6 +127,19 @@ function shiftDay(day: string, days: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/**
+ * The board's shape only: no coin values, no toll or bonus lanes and no
+ * walls. It goes out while a player's clock has not started, so no one can
+ * work on the road before their time runs.
+ */
+export function sealRoad(road: PublicRoad): PublicRoad {
+  const { board } = road;
+  return {
+    ...road,
+    board: { ...board, tiles: board.tiles.map(() => 0), missingEdges: [], tollEdges: [], bonusEdges: [] },
+  };
+}
+
 function toPublic(day: string, roadNo: number, mode: RoadMode, road: StoredRoad): PublicRoad {
   return { day, roadNo, mode, board: road.board, target: road.target };
 }

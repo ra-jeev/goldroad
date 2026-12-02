@@ -27,6 +27,8 @@ type StoredRun = {
   commentId?: string;
   /** "1" once the first finished try went into the trap counts. */
   walked?: string;
+  /** The walk in progress, as JSON. Removed when a walk ends. */
+  walk?: string;
 };
 
 export class RunError extends Error {
@@ -61,6 +63,7 @@ function toPublic(stored: StoredRun): PlayerRun {
     solveSeconds: stored.solveSeconds ? Number(stored.solveSeconds) : null,
     commented: stored.commentId !== undefined,
     started: stored.firstStartMs !== undefined,
+    walk: stored.walk ? (JSON.parse(stored.walk) as number[]) : [],
   };
 }
 
@@ -108,6 +111,29 @@ export async function openRoad(userId: string, day: string, mode: RoadMode): Pro
   const key = runKey(userId, day, mode);
   await redis.hSetNX(key, 'firstStartMs', String(Date.now()));
   await remember(userId, key);
+}
+
+/**
+ * Keep the walk in progress on the server. Only a legal walk that has not
+ * failed is kept: a solve the server has not confirmed is kept too, so it can
+ * be sent again from another app version or device. A solved road keeps none.
+ */
+export async function saveWalk(
+  userId: string,
+  day: string,
+  mode: RoadMode,
+  road: PublicRoad,
+  path: number[],
+): Promise<void> {
+  await assertModeOpen(userId, day, mode);
+  const state = replayRoute(road.board, road.target, path);
+  if (!state) throw new RunError(400, 'Not a legal route');
+  if (state.outcome && state.outcome !== 'solved') return;
+  const stored = await read(userId, day, mode);
+  if (stored.solvedAttempt !== undefined) return;
+  const key = runKey(userId, day, mode);
+  if (path.length <= 1) await redis.hDel(key, ['walk']);
+  else await write(userId, day, mode, { walk: JSON.stringify(path) });
 }
 
 /**
@@ -183,7 +209,9 @@ export async function finishTry(
   const userId = player.id;
 
   await assertModeOpen(userId, day, mode);
-  const stored = await read(userId, day, mode);
+  // The walk has ended, failed or solved: no walk is in progress now.
+  await redis.hDel(runKey(userId, day, mode), ['walk']);
+  const { walk: _ended, ...stored } = await read(userId, day, mode);
   // The trap counts each player's first finished try, once.
   if (Number(stored.attempts ?? 0) <= 1 && (await redis.hSetNX(runKey(userId, day, mode), 'walked', '1'))) {
     await remember(userId, runKey(userId, day, mode));
