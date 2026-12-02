@@ -433,11 +433,14 @@ const tiles = computed(() => {
 });
 const activeSet = computed(() => new Set(run.value?.active ?? []));
 const visitedSet = computed(() => new Set(run.value?.path ?? []));
-// A solved road shows no hint route, as on the website: the solve, and any
-// replay after it, needs no guide.
+// A solved road shows no hint route, neither lit coins nor arrows, as on the
+// website: the solve, and any replay after it, needs no guide.
+const shownGuide = computed(() =>
+  hasResult.value || run.value?.outcome === 'solved' ? [] : guide.value,
+);
 const hintedTiles = computed(() =>
-  road.value && run.value && !hasResult.value && run.value.outcome !== 'solved'
-    ? new Set(guideHighlightTiles(guide.value, run.value.path, road.value.board.start))
+  road.value && run.value
+    ? new Set(guideHighlightTiles(shownGuide.value, run.value.path, road.value.board.start))
     : new Set<number>(),
 );
 
@@ -817,7 +820,7 @@ function onKeydown(event: KeyboardEvent) {
           :visited-set="visitedSet"
           :hinted-tiles="hintedTiles"
           :path-history="run.path"
-          :guide-path="guide"
+          :guide-path="shownGuide"
           :disabled="ended || finishing"
           :fail-signal="failSignal"
           :denied-move-signal="deniedSignal"
