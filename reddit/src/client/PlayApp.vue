@@ -136,13 +136,13 @@ const showGuide = ref(false);
 
 /**
  * The Start screen covers an unsolved board until the player presses its
- * button: Start on a new road, Resume on one already started. The press
+ * button: Start on a new road, Continue on one already started (the clock never stops). The press
  * starts the solve clock and, because it is a click inside this frame, gives
  * the frame keyboard focus. Chrome lets a frame from another site take focus
  * only after such a click, so the arrow keys could not work without it.
  */
 const showStart = ref(false);
-/** Modes opened in this visit, by Start, Resume or closing the guide. */
+/** Modes opened in this visit, by Start, Continue or closing the guide. */
 const startedModes = new Set<RoadMode>();
 function needsStart(): boolean {
   if (!road.value || !run.value || hasResult.value || showGuide.value) return false;
@@ -196,7 +196,7 @@ onMounted(async () => {
   preloadSounds();
   await load('classic');
   // Classic is solved and Expedition was left unfinished: reopen Expedition,
-  // so the Resume screen shows, not the Classic result.
+  // so the Continue screen shows, not the Classic result.
   const other = otherResult.value;
   if (hasResult.value && other?.mode === 'expedition' && other.started && !other.solved) {
     const classic = keep();
@@ -917,7 +917,7 @@ function onKeydown(event: KeyboardEvent) {
         <p class="start-note">
           {{ resuming ? 'Your time is still running.' : 'Your time starts when you press Start.' }}
         </p>
-        <button type="button" class="start-button" @click="pressStart">{{ resuming ? 'Resume' : 'Start' }}</button>
+        <button type="button" class="start-button" @click="pressStart">{{ resuming ? 'Continue' : 'Start' }}</button>
       </section>
     </template>
   </main>
