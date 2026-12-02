@@ -195,6 +195,15 @@ onMounted(async () => {
   window.addEventListener('blur', onFrameFocus);
   preloadSounds();
   await load('classic');
+  // Classic is solved and Expedition was left unfinished: reopen Expedition,
+  // so the Resume screen shows, not the Classic result.
+  const other = otherResult.value;
+  if (hasResult.value && other?.mode === 'expedition' && other.started && !other.solved) {
+    const classic = keep();
+    if (classic) kept.classic = classic;
+    mode.value = 'expedition';
+    await load('expedition');
+  }
   showResult.value = hasResult.value;
   showGuide.value = !!road.value && !showResult.value && !guideSeen();
   showStart.value = needsStart();
@@ -248,7 +257,7 @@ type ModeState = {
 };
 const kept: Partial<Record<RoadMode, ModeState>> = {};
 /** The server's word on the mode not on the board, for its tab tick. */
-const otherResult = ref<{ mode: RoadMode; solved: boolean; medal: Medal | null } | null>(null);
+const otherResult = ref<{ mode: RoadMode; solved: boolean; medal: Medal | null; started: boolean } | null>(null);
 
 function keep(): ModeState | null {
   if (!road.value || !run.value) return null;

@@ -71,7 +71,7 @@ async function standingFor(day: string, mode: RoadMode, run: PlayerRun | null): 
 
 async function otherResult(userId: string, day: string, mode: RoadMode) {
   const other = await getRun(userId, day, mode === 'classic' ? 'expedition' : 'classic');
-  return { solved: other.solved, medal: other.medal };
+  return { solved: other.solved, medal: other.medal, started: other.started };
 }
 
 function fail(c: Context, error: unknown) {

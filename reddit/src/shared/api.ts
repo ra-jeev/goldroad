@@ -63,8 +63,11 @@ export type RoadResponse = {
   ballot: Ballot;
   /** Set on a Sunday road that the community shaped. */
   community: CommunityPick | null;
-  /** The other mode's result today, so its tab shows a tick before it opens. */
-  other: { solved: boolean; medal: Medal | null } | null;
+  /**
+   * The other mode today: its result, so its tab shows a tick before it
+   * opens, and whether its clock runs, so an unfinished Expedition reopens.
+   */
+  other: { solved: boolean; medal: Medal | null; started: boolean } | null;
   /** Streak reminders. Null for a logged-out player. */
   reminder: ReminderState | null;
 };

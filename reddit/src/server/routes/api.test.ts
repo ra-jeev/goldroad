@@ -67,3 +67,17 @@ test('the first hint works when the board shows no guide yet', async ({ userId }
   expect(body.hint.kind).toBe('next-step');
   expect(await getRun(userId, DAY, 'classic')).toMatchObject({ hintsUsed: 1 });
 });
+
+test('the Classic board says when Expedition was left unfinished', async ({ userId }) => {
+  await redis.hSet(`run:${userId}:${DAY}:classic`, { solvedAttempt: '1', attempts: '1' });
+  const before = await api.request('/road?mode=classic');
+  expect(((await before.json()) as { other: unknown }).other).toMatchObject({ solved: false, started: false });
+
+  await api.request('/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'expedition' }),
+  });
+  const after = await api.request('/road?mode=classic');
+  expect(((await after.json()) as { other: unknown }).other).toMatchObject({ solved: false, started: true });
+});
