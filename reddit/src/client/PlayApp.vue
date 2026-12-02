@@ -536,7 +536,8 @@ const ended = computed(() => !!run.value?.outcome);
 const canHint = computed(() => !ended.value && !hinting.value && hintsLeft.value > 0 && !solvedBefore.value);
 
 function persist() {
-  if (!road.value || !run.value) return;
+  // A practice walk after the solve counts for nothing: keep it only in memory.
+  if (!road.value || !run.value || solvedBefore.value) return;
   saveRoute(road.value.day, road.value.mode, { path: run.value.path, started: tryStarted.value });
 }
 
