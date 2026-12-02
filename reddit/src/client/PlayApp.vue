@@ -433,8 +433,10 @@ const tiles = computed(() => {
 });
 const activeSet = computed(() => new Set(run.value?.active ?? []));
 const visitedSet = computed(() => new Set(run.value?.path ?? []));
+// A solved road shows no hint route, as on the website: the solve, and any
+// replay after it, needs no guide.
 const hintedTiles = computed(() =>
-  road.value && run.value
+  road.value && run.value && !hasResult.value && run.value.outcome !== 'solved'
     ? new Set(guideHighlightTiles(guide.value, run.value.path, road.value.board.start))
     : new Set<number>(),
 );
