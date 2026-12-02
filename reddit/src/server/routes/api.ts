@@ -43,8 +43,10 @@ export const api = new Hono();
 
 const ModeSchema = z.enum(['classic', 'expedition']);
 const ModeBody = z.object({ mode: ModeSchema });
-const Route = z.array(z.number().int().min(0).max(99)).min(1).max(100);
-const RouteBody = z.object({ mode: ModeSchema, path: Route, guide: Route.optional() });
+const Tiles = z.array(z.number().int().min(0).max(99)).max(100);
+const Route = Tiles.min(1);
+// The guide is empty until the first hint, so it may have no tiles.
+const RouteBody = z.object({ mode: ModeSchema, path: Route, guide: Tiles.optional() });
 
 /** The road day for this post. Daily posts keep their own day for ever. */
 async function postDay(): Promise<string> {

@@ -42,3 +42,18 @@ test('a new player gets the board, and the clock waits for the guide to close', 
   expect(response.status).toBe(200);
   expect(await redis.hGet(`run:${userId}:${DAY}:classic`, 'firstStartMs')).toBeUndefined();
 });
+
+test('the first hint works when the board shows no guide yet', async ({ userId }) => {
+  const road = await api.request('/road?mode=classic');
+  const { road: { board } } = (await road.json()) as { road: { board: { start: number } } };
+  // The client sends the guide it shows. Before any hint, that is empty.
+  const response = await api.request('/hint', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'classic', path: [board.start], guide: [] }),
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { hint: { kind: string } };
+  expect(body.hint.kind).toBe('next-step');
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ hintsUsed: 1 });
+});

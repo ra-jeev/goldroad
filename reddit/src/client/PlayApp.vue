@@ -165,6 +165,10 @@ function startClock() {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown);
+  // Take focus at once, while the frame still has the Play tap's activation.
+  // The road request can take seconds, and a later focus call can be refused.
+  // The play screen stays the same element when the board arrives.
+  void focusPlay();
   preloadSounds();
   await load('classic');
   showResult.value = hasResult.value;
@@ -633,6 +637,7 @@ async function askHint() {
       record.value = { ...record.value, hintsLeft: 0 };
     } else {
       console.error('hint failed', cause);
+      showToast('Could not get a hint. Try again.');
     }
   } finally {
     hinting.value = false;
