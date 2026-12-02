@@ -135,20 +135,23 @@ const guideKey = (forMode: RoadMode) => (forMode === 'classic' ? 'goldroad:guide
 const showGuide = ref(false);
 
 /**
- * The Start screen covers the board until the player presses Start. The press
+ * The Start screen covers an unsolved board until the player presses its
+ * button: Start on a new road, Resume on one already started. The press
  * starts the solve clock and, because it is a click inside this frame, gives
  * the frame keyboard focus. Chrome lets a frame from another site take focus
  * only after such a click, so the arrow keys could not work without it.
  */
 const showStart = ref(false);
-/** Modes started in this visit, by Start or by closing the guide. */
+/** Modes opened in this visit, by Start, Resume or closing the guide. */
 const startedModes = new Set<RoadMode>();
 function needsStart(): boolean {
   if (!road.value || !run.value || hasResult.value || showGuide.value) return false;
-  if (startedModes.has(mode.value) || record.value?.started) return false;
-  // Progress kept on this device: the player was already walking.
-  return !tryStarted.value && run.value.path.length === 1;
+  return !startedModes.has(mode.value);
 }
+/** The clock already runs, or this device kept a walk in progress. */
+const resuming = computed(
+  () => !!record.value?.started || tryStarted.value || (run.value?.path.length ?? 1) > 1,
+)
 function pressStart() {
   showStart.value = false;
   startedModes.add(mode.value);
@@ -365,9 +368,9 @@ async function focusPlay() {
 }
 
 /**
- * Whether this frame has keyboard focus. A player who comes back to a road
- * already started sees no Start screen, so the frame opens without focus
- * until a click. The status line says so on a screen with a keyboard.
+ * Whether this frame has keyboard focus. It can lose it later, for example
+ * when the player clicks the Reddit page around the game. The status line
+ * then says how to get the arrow keys back, on a screen with a keyboard.
  */
 const frameFocused = ref(typeof document !== 'undefined' && document.hasFocus());
 function onFrameFocus() {
@@ -898,8 +901,10 @@ function onKeydown(event: KeyboardEvent) {
       <section v-if="showStart" class="start-screen" aria-labelledby="start-title">
         <h2 id="start-title" class="start-title">GoldRoad #{{ road.roadNo }}</h2>
         <p class="start-mode">{{ road.mode === 'classic' ? 'Classic' : 'Expedition' }} · Target {{ road.target }}</p>
-        <p class="start-note">Your time starts when you press Start.</p>
-        <button type="button" class="start-button" @click="pressStart">Start</button>
+        <p class="start-note">
+          {{ resuming ? 'Your time is still running.' : 'Your time starts when you press Start.' }}
+        </p>
+        <button type="button" class="start-button" @click="pressStart">{{ resuming ? 'Resume' : 'Start' }}</button>
       </section>
     </template>
   </main>
