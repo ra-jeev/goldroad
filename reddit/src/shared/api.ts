@@ -47,6 +47,8 @@ export type PlayerRun = {
   solveSeconds: number | null;
   /** True once the player has posted their result as a comment. */
   commented: boolean;
+  /** True once the solve clock runs: the player pressed Start or took a step. */
+  started: boolean;
 };
 
 export type RoadResponse = {

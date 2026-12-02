@@ -26,6 +26,10 @@ if (data) {
   const line = document.getElementById('line');
   const board = document.getElementById('mini-board');
   if (label) label.textContent = `GoldRoad #${data.roadNo}`;
+  // "Open", not "Play": the Start button in the game starts the road. Older
+  // daily posts keep their own road, so the button names it by number.
+  const open = document.getElementById('play-btn');
+  if (open) open.textContent = `Open road #${data.roadNo}`;
   if (target) target.textContent = `Target ${data.target}`;
   if (line) {
     const intro = data.community ? `Community road: ${data.community}. ` : '';

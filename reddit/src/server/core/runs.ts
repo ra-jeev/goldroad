@@ -60,6 +60,7 @@ function toPublic(stored: StoredRun): PlayerRun {
     medal: (stored.medal as Medal | undefined) ?? null,
     solveSeconds: stored.solveSeconds ? Number(stored.solveSeconds) : null,
     commented: stored.commentId !== undefined,
+    started: stored.firstStartMs !== undefined,
   };
 }
 
@@ -95,8 +96,9 @@ export async function assertModeOpen(userId: string, day: string, mode: RoadMode
 }
 
 /**
- * The board is on the screen. The clock starts here, not on the first step,
- * so time spent reading the board before the first move counts. Only the
+ * The player pressed Start (or closed the guide) and the board is on the
+ * screen. The clock starts here, not on the first step, so time spent
+ * reading the board before the first move counts. Only the
  * first call sets it: a reload or a second open does not reset the clock.
  */
 export async function openRoad(userId: string, day: string, mode: RoadMode): Promise<void> {

@@ -133,6 +133,28 @@ const scorePulse = ref<{ type: 'toll' | 'bonus'; key: number } | null>(null);
 // Expedition has its own short guide for toll and bonus lanes.
 const guideKey = (forMode: RoadMode) => (forMode === 'classic' ? 'goldroad:guide-seen' : `goldroad:guide-seen:${forMode}`);
 const showGuide = ref(false);
+
+/**
+ * The Start screen covers the board until the player presses Start. The press
+ * starts the solve clock and, because it is a click inside this frame, gives
+ * the frame keyboard focus. Chrome lets a frame from another site take focus
+ * only after such a click, so the arrow keys could not work without it.
+ */
+const showStart = ref(false);
+/** Modes started in this visit, by Start or by closing the guide. */
+const startedModes = new Set<RoadMode>();
+function needsStart(): boolean {
+  if (!road.value || !run.value || hasResult.value || showGuide.value) return false;
+  if (startedModes.has(mode.value) || record.value?.started) return false;
+  // Progress kept on this device: the player was already walking.
+  return !tryStarted.value && run.value.path.length === 1;
+}
+function pressStart() {
+  showStart.value = false;
+  startedModes.add(mode.value);
+  startClock();
+  void focusPlay();
+}
 /** Modes the server says this player has played before, on any road. */
 const playedBefore = new Set<RoadMode>();
 function guideSeen(): boolean {
@@ -150,6 +172,7 @@ function closeGuide() {
   } catch {
     // Storage can be blocked. The guide then shows again next visit.
   }
+  startedModes.add(mode.value);
   startClock();
   void focusPlay();
 }
@@ -159,19 +182,19 @@ function closeGuide() {
  * The server keeps the first time only, so calling this again is safe.
  */
 function startClock() {
-  if (!loggedIn.value || !road.value || hasResult.value || showGuide.value) return;
+  if (!loggedIn.value || !road.value || hasResult.value || showGuide.value || showStart.value) return;
   postOpen(road.value.mode).catch((cause) => console.error('open failed', cause));
 }
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown);
-  // Take focus at once, and again while Reddit's dialog settles around us.
-  void focusPlay();
-  keepFocus();
+  window.addEventListener('focus', onFrameFocus);
+  window.addEventListener('blur', onFrameFocus);
   preloadSounds();
   await load('classic');
   showResult.value = hasResult.value;
   showGuide.value = !!road.value && !showResult.value && !guideSeen();
+  showStart.value = needsStart();
   startClock();
 });
 
@@ -282,6 +305,7 @@ async function selectMode(next: RoadMode) {
     switching.value = false;
   }
   showGuide.value = !hasResult.value && !guideSeen();
+  showStart.value = needsStart();
   startClock();
 }
 const switching = ref(false);
@@ -329,51 +353,27 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
-  stopFocusRetries();
+  window.removeEventListener('focus', onFrameFocus);
+  window.removeEventListener('blur', onFrameFocus);
   chrome.disconnect();
 });
 
-/**
- * The Play tap happens in the feed, so this frame opens without keyboard
- * focus and the arrow keys do nothing until a click. Put focus on the current
- * coin, the way a move does, so the arrow keys work at once. With a sheet
- * over the board, or no board yet, focus goes to the play screen.
- */
+/** Put focus on the play screen, so it stays inside this frame. */
 async function focusPlay() {
   await nextTick();
-  window.focus();
-  const sheetOpen = showGuide.value || (showResult.value && hasResult.value);
-  if (road.value && run.value && !sheetOpen) {
-    focusSignal.value += 1;
-    await nextTick();
-  }
-  if (!playEl.value?.contains(document.activeElement)) playEl.value?.focus({ preventScroll: true });
+  playEl.value?.focus({ preventScroll: true });
 }
 
 /**
- * Reddit opens this frame inside its own dialog, and the dialog takes focus
- * to its backdrop after the frame has loaded. Take focus back a few times in
- * the first seconds, until the frame holds it or the player acts.
+ * Whether this frame has keyboard focus. A player who comes back to a road
+ * already started sees no Start screen, so the frame opens without focus
+ * until a click. The status line says so on a screen with a keyboard.
  */
-const FOCUS_RETRY_MS = [150, 400, 800, 1500, 2500, 4000];
-let focusRetries: ReturnType<typeof setTimeout>[] = [];
-function stopFocusRetries() {
-  focusRetries.forEach(clearTimeout);
-  focusRetries = [];
-  window.removeEventListener('pointerdown', stopFocusRetries);
+const frameFocused = ref(typeof document !== 'undefined' && document.hasFocus());
+function onFrameFocus() {
+  frameFocused.value = document.hasFocus();
 }
-function keepFocus() {
-  stopFocusRetries();
-  window.addEventListener('pointerdown', stopFocusRetries);
-  focusRetries = FOCUS_RETRY_MS.map((ms) =>
-    setTimeout(() => {
-      if (document.hasFocus()) return;
-      // A sheet keeps its own focused button: give the frame focus back only.
-      if (showGuide.value || (showResult.value && hasResult.value)) window.focus();
-      else void focusPlay();
-    }, ms),
-  );
-}
+const hasKeyboard = typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 function resumeOrStart(next: PublicRoad): RunState {
   const saved = loadRoute(next.day, next.mode);
@@ -480,6 +480,7 @@ const status = computed(() => {
       return UI_COPY.runtime.deadEnd;
   }
   if (saveProblem.value) return 'Could not reach the server. This try may not be saved.';
+  if (hasKeyboard && !frameFocused.value) return 'Click the board to use the arrow keys.';
   if (hintKind.value) return HINT_COPY[hintKind.value];
   if (overTarget.value) {
     return toGo.value === 0
@@ -685,7 +686,7 @@ const ARROWS: Record<string, [number, number]> = {
 function onKeydown(event: KeyboardEvent) {
   if (!road.value || !run.value || event.metaKey || event.ctrlKey || event.altKey) return;
   // A sheet is open over the board. Keys belong to it.
-  if (showGuide.value || (showResult.value && hasResult.value)) return;
+  if (showGuide.value || showStart.value || (showResult.value && hasResult.value)) return;
   if (event.key === 'Backspace') {
     event.preventDefault();
     takeBack();
@@ -893,11 +894,70 @@ function onKeydown(event: KeyboardEvent) {
       />
 
       <HowToPlay v-if="showGuide" :mode="mode" @close="closeGuide" />
+
+      <section v-if="showStart" class="start-screen" aria-labelledby="start-title">
+        <h2 id="start-title" class="start-title">GoldRoad #{{ road.roadNo }}</h2>
+        <p class="start-mode">{{ road.mode === 'classic' ? 'Classic' : 'Expedition' }} · Target {{ road.target }}</p>
+        <p class="start-note">Your time starts when you press Start.</p>
+        <button type="button" class="start-button" @click="pressStart">Start</button>
+      </section>
     </template>
   </main>
 </template>
 
 <style scoped>
+/* Covers the board, so no one reads it before the clock runs. */
+.start-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px 16px;
+  text-align: center;
+  background: radial-gradient(circle at 50% 35%, var(--color-bg-base), var(--color-bg-deepest) 70%);
+}
+
+.start-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 2rem;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  color: var(--color-gold-bright);
+}
+
+.start-mode {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--color-gold-bright);
+}
+
+.start-note {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--color-gold-muted);
+}
+
+.start-button {
+  min-width: 180px;
+  min-height: 48px;
+  margin-top: 8px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--gradient-button-primary);
+  color: var(--color-text-on-gold);
+  font: inherit;
+  font-size: 1.125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
 .play:focus {
   outline: none;
 }

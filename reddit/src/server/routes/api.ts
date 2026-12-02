@@ -92,10 +92,9 @@ api.get('/road', async (c) => {
     const road = await getOrCreateRoad(day, mode);
     if (userId) await markSeen(userId);
     const playedBefore = userId ? await hasPlayed(userId, mode) : false;
-    // The board goes out in this response, so the clock starts here. Only a
-    // player new to this mode sees the guide first: their clock starts when
-    // they close it (/open).
-    if (userId && playedBefore) await openRoad(userId, day, mode);
+    // The clock does not start here. The board stays behind the Start screen
+    // (or the guide) until the player presses its button, and that press
+    // calls /open. The press also gives the game frame keyboard focus.
     const run = userId ? await getRun(userId, day, mode) : null;
     return c.json<RoadResponse>({
       road,

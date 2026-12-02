@@ -27,14 +27,24 @@ test('a signed-in player gets no Expedition board before solving Classic', async
   expect(await getRun(userId, DAY, 'expedition')).toMatchObject({ attempts: 0 });
 });
 
-test('a returning player gets the Classic board and the clock starts with it', async ({ userId }) => {
+test('a returning player gets the Classic board, and the clock waits for Start', async ({ userId }) => {
   await remember(userId, `run:${userId}:2000-01-01:classic`);
   const response = await api.request('/road?mode=classic');
   expect(response.status).toBe(200);
-  const body = (await response.json()) as { road: { board: { tiles: number[] } }; playedBefore: boolean };
+  const body = (await response.json()) as { road: { board: { tiles: number[] } }; playedBefore: boolean; run: { started: boolean } };
   expect(body.road.board.tiles.length).toBeGreaterThan(0);
   expect(body.playedBefore).toBe(true);
+  expect(body.run.started).toBe(false);
+  expect(await redis.hGet(`run:${userId}:${DAY}:classic`, 'firstStartMs')).toBeUndefined();
+
+  const open = await api.request('/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'classic' }),
+  });
+  expect(open.status).toBe(200);
   expect(await redis.hGet(`run:${userId}:${DAY}:classic`, 'firstStartMs')).toBeDefined();
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ started: true });
 });
 
 test('a new player gets the board, and the clock waits for the guide to close', async ({ userId }) => {

@@ -82,6 +82,7 @@ test('the result text has the medal, tries, hints and time, and no route', () =>
     medal: 'gold',
     solveSeconds: 102,
     commented: false,
+    started: true,
   };
   expect(resultText(97, 'classic', run)).toBe('GoldRoad #97 · Classic\n\n🥇 Gold in 1 try · 0 hints · 1:42');
   expect(resultText(97, 'classic', { ...run, solvedAttempt: 4, medal: null, hintsUsed: 1 })).toBe(
