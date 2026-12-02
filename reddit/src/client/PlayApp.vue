@@ -165,10 +165,9 @@ function startClock() {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown);
-  // Take focus at once, while the frame still has the Play tap's activation.
-  // The road request can take seconds, and a later focus call can be refused.
-  // The play screen stays the same element when the board arrives.
+  // Take focus at once, and again while Reddit's dialog settles around us.
   void focusPlay();
+  keepFocus();
   preloadSounds();
   await load('classic');
   showResult.value = hasResult.value;
@@ -330,18 +329,50 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
+  stopFocusRetries();
   chrome.disconnect();
 });
 
 /**
  * The Play tap happens in the feed, so this frame opens without keyboard
- * focus and the arrow keys do nothing until a click. Take focus here. It goes
- * to the screen, not a tile, so no focus ring shows before the first move.
+ * focus and the arrow keys do nothing until a click. Put focus on the current
+ * coin, the way a move does, so the arrow keys work at once. With a sheet
+ * over the board, or no board yet, focus goes to the play screen.
  */
 async function focusPlay() {
   await nextTick();
   window.focus();
-  playEl.value?.focus({ preventScroll: true });
+  const sheetOpen = showGuide.value || (showResult.value && hasResult.value);
+  if (road.value && run.value && !sheetOpen) {
+    focusSignal.value += 1;
+    await nextTick();
+  }
+  if (!playEl.value?.contains(document.activeElement)) playEl.value?.focus({ preventScroll: true });
+}
+
+/**
+ * Reddit opens this frame inside its own dialog, and the dialog takes focus
+ * to its backdrop after the frame has loaded. Take focus back a few times in
+ * the first seconds, until the frame holds it or the player acts.
+ */
+const FOCUS_RETRY_MS = [150, 400, 800, 1500, 2500, 4000];
+let focusRetries: ReturnType<typeof setTimeout>[] = [];
+function stopFocusRetries() {
+  focusRetries.forEach(clearTimeout);
+  focusRetries = [];
+  window.removeEventListener('pointerdown', stopFocusRetries);
+}
+function keepFocus() {
+  stopFocusRetries();
+  window.addEventListener('pointerdown', stopFocusRetries);
+  focusRetries = FOCUS_RETRY_MS.map((ms) =>
+    setTimeout(() => {
+      if (document.hasFocus()) return;
+      // A sheet keeps its own focused button: give the frame focus back only.
+      if (showGuide.value || (showResult.value && hasResult.value)) window.focus();
+      else void focusPlay();
+    }, ms),
+  );
 }
 
 function resumeOrStart(next: PublicRoad): RunState {
