@@ -308,6 +308,10 @@ async function selectMode(next: RoadMode) {
     switching.value = false;
   }
   showGuide.value = !hasResult.value && !guideSeen();
+  // The switch was a click inside this frame, so the frame has focus and the
+  // player chose to play this mode: no Start screen. The guide still shows
+  // to a player new to the mode, and its button starts the clock.
+  if (!showGuide.value) startedModes.add(next);
   showStart.value = needsStart();
   startClock();
 }
