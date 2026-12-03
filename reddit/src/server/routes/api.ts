@@ -7,6 +7,7 @@ import type {
   FinishResponse,
   HintResponse,
   OpenResponse,
+  WalkResponse,
   RoadMode,
   RoadResponse,
   PlayerRun,
@@ -142,10 +143,10 @@ api.post('/walk', async (c) => {
   try {
     const { mode, path, stamp } = WalkBody.parse(await c.req.json());
     const { userId } = context;
-    if (!userId) return c.json({ ok: true });
+    if (!userId) return c.json<WalkResponse>({ walkBy: null, walkRev: 0 });
     const day = await postDay();
-    await saveWalk(userId, day, mode, await getOrCreateRoad(day, mode), path, stamp);
-    return c.json({ ok: true });
+    const now = await saveWalk(userId, day, mode, await getOrCreateRoad(day, mode), path, stamp);
+    return c.json<WalkResponse>({ walkBy: now.walkBy, walkRev: now.walkRev });
   } catch (error) {
     return fail(c, error);
   }

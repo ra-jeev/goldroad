@@ -55,9 +55,11 @@ export type PlayerRun = {
    * Empty when no walk is in progress.
    */
   walk: number[];
-  /** The device that made the newest walk change (null: none yet), and its count for it. */
+  /** The device that made the walk change now in force (null: none, or an old app version), and its count. */
   walkBy: string | null;
   walkSeq: number;
+  /** The server's number for that change. A device keeps the number its own changes are based on. */
+  walkRev: number;
 };
 
 /**
@@ -65,6 +67,9 @@ export type PlayerRun = {
  * storage) and its own count of changes, which only goes up.
  */
 export type WalkStamp = { by: string; seq: number };
+
+/** The walk change in force after a save: which device made it, and its number. */
+export type WalkResponse = Pick<PlayerRun, 'walkBy' | 'walkRev'>;
 
 export type RoadResponse = {
   road: PublicRoad;

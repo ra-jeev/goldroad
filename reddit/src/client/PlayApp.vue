@@ -25,7 +25,7 @@ import { ApiError, fetchRoad, postFinish, postHint, postOpen, postReminder, post
 import { showForm, showToast } from '@devvit/web/client';
 import GameBoardHeader from '#game/app/components/GameBoardHeader.vue';
 import ResultCard from './ResultCard.vue';
-import { clearRoute, loadRoute, nextStamp, saveRoute, type SavedRoute } from './savedRoute';
+import { clearRoute, deviceId, loadRoute, nextStamp, pickWalk, saveRoute } from './savedRoute';
 
 /** Classic, or Expedition once Classic is solved, as on the website. */
 const mode = ref<RoadMode>('classic');
@@ -456,7 +456,9 @@ function onFrameFocus() {
 const hasKeyboard = typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 function resumeOrStart(next: PublicRoad): RunState {
-  const saved = pickWalk(loadRoute(who(), next.day, next.mode), record.value);
+  const local = loadRoute(who(), next.day, next.mode);
+  const saved = pickWalk(local, record.value);
+  walkBase.set(baseKey(next.day, next.mode), Math.max(local?.base ?? 0, record.value?.walkRev ?? 0));
   const resumed = saved ? replayRoute(next.board, next.target, saved.path) : null;
   if (saved && resumed && (!resumed.outcome || (resumed.outcome === 'solved' && !solvedBefore.value))) {
     tryStarted.value = saved.started;
@@ -599,13 +601,30 @@ const canUndo = computed(() => !!run.value?.undoAvailable && !run.value.outcome)
 const ended = computed(() => !!run.value?.outcome);
 const canHint = computed(() => !ended.value && !hinting.value && hintsLeft.value > 0 && !solvedBefore.value);
 
+/**
+ * For each road and mode, the server's number of the newest walk change this
+ * device has seen: the walk it resumed, or its own change the server took.
+ * A walk kept on this device notes it as its base. On reopen, a server walk
+ * from another device that is not newer than that base is the walk this
+ * device already went on from, so this device's copy wins.
+ */
+const walkBase = new Map<string, number>();
+const baseKey = (day: string, forMode: RoadMode) => `${day}:${forMode}`;
+function noteServerWalk(day: string, forMode: RoadMode, server: { walkBy: string | null; walkRev: number }) {
+  if (server.walkBy !== deviceId()) return;
+  const key = baseKey(day, forMode);
+  walkBase.set(key, Math.max(walkBase.get(key) ?? 0, server.walkRev));
+}
+
 /** Keep the walk on this device and on the server, with a new stamp. */
 function persist() {
   // A practice walk after the solve counts for nothing: keep it only in memory.
   if (!road.value || !run.value || solvedBefore.value) return;
+  const { day, mode: forMode } = road.value;
   const stamp = nextStamp();
-  saveRoute(who(), road.value.day, road.value.mode, { path: run.value.path, started: tryStarted.value, ...stamp });
-  queueWalk(road.value.mode, run.value.path, stamp);
+  const base = walkBase.get(baseKey(day, forMode)) ?? 0;
+  saveRoute(who(), day, forMode, { path: run.value.path, started: tryStarted.value, ...stamp, base });
+  queueWalk(day, forMode, run.value.path, stamp);
 }
 
 /**
@@ -614,36 +633,22 @@ function persist() {
  */
 function persistReset(day: string, forMode: RoadMode, start: number): WalkStamp {
   const stamp = nextStamp();
-  saveRoute(who(), day, forMode, { path: [start], started: false, ...stamp });
+  const base = walkBase.get(baseKey(day, forMode)) ?? 0;
+  saveRoute(who(), day, forMode, { path: [start], started: false, ...stamp, base });
   return stamp;
 }
 
 /** Saved walks belong to one account. A logged-out player has its own. */
 const who = () => (loggedIn.value && username.value ? `u:${username.value}` : 'guest');
 
-/**
- * The walk to resume. This device's copy, if the server's last walk change
- * came from this device and is not newer (by this device's count). The
- * server copy, if its last change came from another device: the player
- * walked there after here, or this app version is new (its storage is new).
- * A server copy with no walk is a reset or an end: start afresh, and never
- * bring back an older walk.
- */
-function pickWalk(local: SavedRoute | null, server: PlayerRun | null): SavedRoute | null {
-  const serverBy = server?.walkBy ?? null;
-  if (local && (serverBy === null || (serverBy === local.by && local.seq >= (server?.walkSeq ?? 0)))) return local;
-  if (!server || serverBy === null || server.walk.length <= 1) return null;
-  return { path: server.walk, started: true, by: serverBy, seq: server.walkSeq };
-}
-
 // The server copy of the walk. Sent a moment after the last move, at once
 // when the page is hidden or closed, and never for a logged-out player.
 const WALK_DELAY_MS = 800;
 let walkTimer: ReturnType<typeof setTimeout> | null = null;
-let walkToSend: { mode: RoadMode; path: number[]; stamp: WalkStamp } | null = null;
-function queueWalk(forMode: RoadMode, path: number[], stamp: WalkStamp) {
+let walkToSend: { day: string; mode: RoadMode; path: number[]; stamp: WalkStamp } | null = null;
+function queueWalk(day: string, forMode: RoadMode, path: number[], stamp: WalkStamp) {
   if (!loggedIn.value) return;
-  walkToSend = { mode: forMode, path: [...path], stamp };
+  walkToSend = { day, mode: forMode, path: [...path], stamp };
   if (walkTimer) clearTimeout(walkTimer);
   walkTimer = setTimeout(() => sendWalkNow(), WALK_DELAY_MS);
 }
@@ -652,7 +657,10 @@ function sendWalkNow() {
   walkTimer = null;
   const walk = walkToSend;
   walkToSend = null;
-  if (walk) postWalk(walk.mode, walk.path, walk.stamp, true).catch((cause) => console.error('walk save failed', cause));
+  if (!walk) return;
+  postWalk(walk.mode, walk.path, walk.stamp, true)
+    .then((server) => noteServerWalk(walk.day, walk.mode, server))
+    .catch((cause) => console.error('walk save failed', cause));
 }
 /** The walk ended: the server clears its copy itself. */
 function dropQueuedWalk() {
@@ -722,6 +730,7 @@ async function finish() {
       try {
         if (start) await start;
         const result = await postFinish(forMode, path, stamp);
+        if (result.run) noteServerWalk(day, forMode, result.run);
         if (result.run && mode.value === forMode) record.value = result.run;
       } catch (cause) {
         console.error('finish failed', cause);
@@ -801,7 +810,7 @@ function tryAgain() {
   if (solvedBefore.value) clearRoute(who(), road.value.day, road.value.mode);
   else {
     const stamp = persistReset(road.value.day, road.value.mode, road.value.board.start);
-    queueWalk(road.value.mode, run.value.path, stamp);
+    queueWalk(road.value.day, road.value.mode, run.value.path, stamp);
   }
   focusSignal.value += 1;
 }

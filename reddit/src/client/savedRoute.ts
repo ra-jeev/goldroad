@@ -7,13 +7,16 @@
 // Devvit serves each app version from its own web address, so this storage
 // starts empty after an update. The server keeps the walk too (/api/walk);
 // the game falls back to that copy.
-import type { RoadMode, WalkStamp } from '../shared/api';
+import type { PlayerRun, RoadMode, WalkStamp } from '../shared/api';
+
+type ServerWalk = Pick<PlayerRun, 'walk' | 'walkBy' | 'walkSeq' | 'walkRev'>;
 
 /**
- * `by` and `seq` stamp the last change (see nextStamp). A reset is kept as a
+ * `by` and `seq` stamp the last change (see nextStamp). `base` is the server
+ * number of the walk change this walk went on from. A reset is kept as a
  * walk of one tile, so it wins over an older, longer walk on the server.
  */
-export type SavedRoute = { path: number[]; started: boolean } & WalkStamp;
+export type SavedRoute = { path: number[]; started: boolean; base: number } & WalkStamp;
 
 const DEVICE_KEY = 'goldroad:device';
 const SEQ_KEY = 'goldroad:seq';
@@ -72,7 +75,8 @@ export function loadRoute(who: string, day: string, mode: RoadMode): SavedRoute 
     const raw = localStorage.getItem(key(who, day, mode));
     if (!raw) return null;
     const saved = JSON.parse(raw) as SavedRoute;
-    return Array.isArray(saved.path) && typeof saved.by === 'string' && Number(saved.seq) > 0 ? saved : null;
+    if (!Array.isArray(saved.path) || typeof saved.by !== 'string' || !(Number(saved.seq) > 0)) return null;
+    return { ...saved, base: Number(saved.base) || 0 };
   } catch {
     return null;
   }
@@ -105,4 +109,23 @@ function dropOldRoutes(day: string): void {
     const saved = match ? Date.parse(`${match[1]}T00:00:00Z`) : Number.NaN;
     if (Number.isNaN(saved) || saved < cutoff) localStorage.removeItem(name);
   }
+}
+
+/**
+ * The walk to resume.
+ * - The server walk came from this device: the higher count of the two.
+ * - It came from another device (or an old app version): this device's copy
+ *   if the server walk is not newer than the one that copy went on from (its
+ *   base), else the server walk: the player walked there after here, or this
+ *   app version is new (its storage is new).
+ * A server walk with no tiles is a reset or an end: start afresh, and never
+ * bring back an older walk. A logged-out player has only this device's copy.
+ */
+export function pickWalk(local: SavedRoute | null, server: ServerWalk | null): SavedRoute | null {
+  if (!server) return local;
+  if (local) {
+    if (server.walkBy === local.by ? local.seq >= server.walkSeq : server.walkRev <= local.base) return local;
+  }
+  if (server.walk.length <= 1) return null;
+  return { path: server.walk, started: true, by: server.walkBy ?? '', seq: server.walkSeq, base: server.walkRev };
 }

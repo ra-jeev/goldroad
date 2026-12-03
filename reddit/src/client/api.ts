@@ -6,6 +6,7 @@ import type {
   RoadMode,
   RoadResponse,
   StartResponse,
+  WalkResponse,
   WalkStamp,
   CommunityOptionId,
   ReminderRequest,
@@ -45,7 +46,7 @@ export const postOpen = (mode: RoadMode) => request<OpenResponse>('/api/open', {
 
 /** Keep the walk in progress on the server. keepalive lets it finish as the page closes. */
 export const postWalk = (mode: RoadMode, path: number[], stamp: WalkStamp, keepalive = false) =>
-  request<{ ok: boolean }>('/api/walk', { mode, path, stamp }, keepalive);
+  request<WalkResponse>('/api/walk', { mode, path, stamp }, keepalive);
 
 export const postStart = (mode: RoadMode) => request<StartResponse>('/api/start', { mode });
 

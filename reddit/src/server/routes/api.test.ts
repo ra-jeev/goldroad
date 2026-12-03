@@ -106,12 +106,8 @@ test('before Start the board has no coin values; Start sends the full board', as
 });
 
 test('the walk in progress is kept on the server, and a walk of one tile clears it', async ({ userId }) => {
-  const { startRun } = await import('../../shared/run');
-  const opened = (await (await post('/open', { mode: 'classic' })).json()) as {
-    road: { board: Parameters<typeof startRun>[0] };
-  };
-  const board = opened.road.board;
-  const next = [...startRun(board).active][0]!;
+  const { board, short } = await openClassic();
+  const next = short[1]!;
   const by = 'phone';
   expect((await post('/walk', { mode: 'classic', path: [board.start, next], stamp: { by, seq: 1 } })).status).toBe(200);
   expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [board.start, next], walkBy: by, walkSeq: 1 });
@@ -135,7 +131,14 @@ async function openClassic() {
     if (moved.kind === 'denied') throw new Error('no move');
     state = moved.state;
   }
-  return { board, ended: state.path, before: state.path.slice(0, -1), short: state.path.slice(0, 2) };
+  // A first step that does not end the walk: the server keeps only open walks.
+  const start = startRun(board);
+  const open = start.active.find((tile) => {
+    const moved = moveTo(board, target, start, tile);
+    return moved.kind === 'moved' && !moved.state.outcome;
+  });
+  if (open === undefined) throw new Error('every first step ends the walk');
+  return { board, ended: state.path, before: state.path.slice(0, -1), short: [board.start, open] };
 }
 
 test('a late save from the same device never brings back an older walk', async ({ userId }) => {
@@ -183,4 +186,48 @@ test('a late failed finish never clears a newer walk, and a late save never revi
   expect((await post('/finish', { mode: 'classic', path: ended, stamp: { by, seq: 5 } })).status).toBe(200);
   await post('/walk', { mode: 'classic', path: before, stamp: { by, seq: 4 } });
   expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 5 });
+});
+
+test('a device keeps its highest count, so a change from another device never lets a late one back in', async ({ userId }) => {
+  const { board, short } = await openClassic();
+  await post('/walk', { mode: 'classic', path: short, stamp: { by: 'phone', seq: 2 } });
+  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'tablet', seq: 1 } });
+  // The phone's older save arrives last. The phone already had count 2.
+  await post('/walk', { mode: 'classic', path: short, stamp: { by: 'phone', seq: 1 } });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'tablet' });
+});
+
+test('a save that stops on its way, after it got its number, never writes over a newer change', async ({ userId }) => {
+  const { board, short } = await openClassic();
+  const key = `walks:${userId}:${DAY}:classic`;
+  // An old save gets its number, then stops before it writes.
+  const late = await redis.hIncrBy(key, 'rev', 1);
+  // A newer reset comes in and is written.
+  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'phone', seq: 2 } });
+  // The old save goes on and writes.
+  await redis.hSet(key, { [`e:${late}`]: JSON.stringify({ by: 'phone', seq: 1, walk: short }) });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 2 });
+  // The same with another device's old save: it arrived first, so the reset still wins.
+  const lateOther = await redis.hIncrBy(key, 'rev', 1);
+  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'phone', seq: 3 } });
+  await redis.hSet(key, { [`e:${lateOther}`]: JSON.stringify({ by: 'tablet', seq: 9, walk: short }) });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'phone', walkSeq: 3 });
+});
+
+test('a walk kept by app version 1.0.13 is resumed, and the next change replaces it', async ({ userId }) => {
+  const { board, short } = await openClassic();
+  await redis.hSet(`run:${userId}:${DAY}:classic`, { walk: JSON.stringify(short), walkAt: '123' });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: short, walkBy: null, walkRev: 0 });
+  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'phone', seq: 1 } });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'phone' });
+});
+
+test('/walk says which change is now in force', async () => {
+  const { short } = await openClassic();
+  const saved = (await (await post('/walk', { mode: 'classic', path: short, stamp: { by: 'phone', seq: 1 } })).json()) as {
+    walkBy: string;
+    walkRev: number;
+  };
+  expect(saved).toEqual({ walkBy: 'phone', walkRev: expect.any(Number) });
+  expect(saved.walkRev).toBeGreaterThan(0);
 });
