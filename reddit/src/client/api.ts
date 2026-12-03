@@ -6,6 +6,7 @@ import type {
   RoadMode,
   RoadResponse,
   StartResponse,
+  WalkStamp,
   CommunityOptionId,
   ReminderRequest,
   ReminderResponse,
@@ -43,16 +44,16 @@ export const fetchRoad = (mode: RoadMode) => request<RoadResponse>(`/api/road?mo
 export const postOpen = (mode: RoadMode) => request<OpenResponse>('/api/open', { mode });
 
 /** Keep the walk in progress on the server. keepalive lets it finish as the page closes. */
-export const postWalk = (mode: RoadMode, path: number[], at: number, keepalive = false) =>
-  request<{ ok: boolean }>('/api/walk', { mode, path, at }, keepalive);
+export const postWalk = (mode: RoadMode, path: number[], stamp: WalkStamp, keepalive = false) =>
+  request<{ ok: boolean }>('/api/walk', { mode, path, stamp }, keepalive);
 
 export const postStart = (mode: RoadMode) => request<StartResponse>('/api/start', { mode });
 
 export const postHint = (mode: RoadMode, path: number[], guide: number[]) =>
   request<HintResponse>('/api/hint', { mode, path, guide });
 
-export const postFinish = (mode: RoadMode, path: number[], at: number) =>
-  request<FinishResponse>('/api/finish', { mode, path, at });
+export const postFinish = (mode: RoadMode, path: number[], stamp: WalkStamp) =>
+  request<FinishResponse>('/api/finish', { mode, path, stamp });
 
 export const postComment = (mode: RoadMode) => request<CommentResponse>('/api/comment', { mode });
 

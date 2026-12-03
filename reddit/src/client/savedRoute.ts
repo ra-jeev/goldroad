@@ -7,14 +7,56 @@
 // Devvit serves each app version from its own web address, so this storage
 // starts empty after an update. The server keeps the walk too (/api/walk);
 // the game falls back to that copy.
-import type { RoadMode } from '../shared/api';
+import type { RoadMode, WalkStamp } from '../shared/api';
 
 /**
- * `at` is the device time of the last change. The newer of this copy and the
- * server copy wins. A reset is kept as a walk of one tile, so it wins over
- * an older, longer walk on the server.
+ * `by` and `seq` stamp the last change (see nextStamp). A reset is kept as a
+ * walk of one tile, so it wins over an older, longer walk on the server.
  */
-export type SavedRoute = { path: number[]; started: boolean; at: number };
+export type SavedRoute = { path: number[]; started: boolean } & WalkStamp;
+
+const DEVICE_KEY = 'goldroad:device';
+const SEQ_KEY = 'goldroad:seq';
+let memoryDevice: string | null = null;
+let memorySeq = 0;
+
+/**
+ * This device's id: random, kept in this app version's storage. With no
+ * storage it lasts one page load, which is right: no walk is kept here then.
+ */
+export function deviceId(): string {
+  try {
+    const kept = localStorage.getItem(DEVICE_KEY);
+    if (kept) return kept;
+    const made = randomId();
+    localStorage.setItem(DEVICE_KEY, made);
+    return made;
+  } catch {
+    memoryDevice ??= randomId();
+    return memoryDevice;
+  }
+}
+
+/**
+ * The stamp of a new walk change. The count goes up by one each time, on this
+ * device, so changes are ordered also when the device clock is wrong.
+ */
+export function nextStamp(): WalkStamp {
+  let seq = memorySeq + 1;
+  try {
+    seq = Math.max(seq, Number(localStorage.getItem(SEQ_KEY) ?? 0) + 1);
+    localStorage.setItem(SEQ_KEY, String(seq));
+  } catch {
+    // See deviceId.
+  }
+  memorySeq = seq;
+  return { by: deviceId(), seq };
+}
+
+function randomId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 const PREFIX = 'goldroad:route:';
 const key = (who: string, day: string, mode: RoadMode) => `${PREFIX}${who}:${day}:${mode}`;
@@ -30,7 +72,7 @@ export function loadRoute(who: string, day: string, mode: RoadMode): SavedRoute 
     const raw = localStorage.getItem(key(who, day, mode));
     if (!raw) return null;
     const saved = JSON.parse(raw) as SavedRoute;
-    return Array.isArray(saved.path) ? { ...saved, at: Number(saved.at) || 0 } : null;
+    return Array.isArray(saved.path) && typeof saved.by === 'string' && Number(saved.seq) > 0 ? saved : null;
   } catch {
     return null;
   }

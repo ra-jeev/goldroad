@@ -48,10 +48,13 @@ const ModeBody = z.object({ mode: ModeSchema });
 const Tiles = z.array(z.number().int().min(0).max(99)).max(100);
 const Route = Tiles.min(1);
 // The guide is empty until the first hint, so it may have no tiles.
-/** Device time of the action, so the server can put late requests in order. */
-const At = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const RouteBody = z.object({ mode: ModeSchema, path: Route, guide: Tiles.optional(), at: At.optional() });
-const WalkBody = z.object({ mode: ModeSchema, path: Route, at: At });
+/** Which device made a walk change, and its count, so late requests are put in order. */
+const Stamp = z.object({
+  by: z.string().min(1).max(64),
+  seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+});
+const RouteBody = z.object({ mode: ModeSchema, path: Route, guide: Tiles.optional(), stamp: Stamp.optional() });
+const WalkBody = z.object({ mode: ModeSchema, path: Route, stamp: Stamp });
 
 /** The road day for this post. Daily posts keep their own day for ever. */
 async function postDay(): Promise<string> {
@@ -137,11 +140,11 @@ api.post('/open', async (c) => {
 
 api.post('/walk', async (c) => {
   try {
-    const { mode, path, at } = WalkBody.parse(await c.req.json());
+    const { mode, path, stamp } = WalkBody.parse(await c.req.json());
     const { userId } = context;
     if (!userId) return c.json({ ok: true });
     const day = await postDay();
-    await saveWalk(userId, day, mode, await getOrCreateRoad(day, mode), path, at);
+    await saveWalk(userId, day, mode, await getOrCreateRoad(day, mode), path, stamp);
     return c.json({ ok: true });
   } catch (error) {
     return fail(c, error);
@@ -178,10 +181,10 @@ api.post('/hint', async (c) => {
 
 api.post('/finish', async (c) => {
   try {
-    const { mode, path, at } = RouteBody.parse(await c.req.json());
+    const { mode, path, stamp } = RouteBody.parse(await c.req.json());
     const day = await postDay();
     const road = await getOrCreateRoad(day, mode);
-    const result = await finishTry(player(), day, mode, road, path, at);
+    const result = await finishTry(player(), day, mode, road, path, stamp);
     const standing = result.outcome === 'solved' ? await standingFor(day, mode, result.run) : null;
     return c.json<FinishResponse>({ ...result, standing });
   } catch (error) {

@@ -3,7 +3,7 @@ import { HINTS_PER_ROAD_MODE } from '#game/lib/gameConstants';
 import { calcMedalForAttempt } from '#game/lib/gameTiers';
 import { computeHint, hintRevealsNewTile } from '#game/shared/utils/hints';
 import type { HintResult } from '#game/shared/types/game';
-import type { Medal, PlayerRun, PublicRoad, RoadMode } from '../../shared/api';
+import type { Medal, PlayerRun, PublicRoad, RoadMode, WalkStamp } from '../../shared/api';
 import { replayRoute } from '../../shared/run';
 import { dayEndMs } from './day';
 import { recordFirstTry } from './trap';
@@ -29,16 +29,14 @@ type StoredRun = {
   walked?: string;
   /** The walk in progress, as JSON. Removed when a walk ends. */
   walk?: string;
-  /**
-   * The device time of the newest walk save, reset or end. A save older than
-   * this arrives late, so it is refused and never brings back an old walk.
-   */
-  walkAt?: string;
+  /** The device that made the newest walk change, and its count for it. */
+  walkBy?: string;
+  walkSeq?: string;
 };
 
 export class RunError extends Error {
   constructor(
-    readonly status: 400 | 403 | 429,
+    readonly status: 400 | 403 | 409 | 429,
     message: string,
   ) {
     super(message);
@@ -68,8 +66,9 @@ function toPublic(stored: StoredRun): PlayerRun {
     solveSeconds: stored.solveSeconds ? Number(stored.solveSeconds) : null,
     commented: stored.commentId !== undefined,
     started: stored.firstStartMs !== undefined,
-    walk: stored.walk ? (JSON.parse(stored.walk) as number[]) : [],
-    walkAt: Number(stored.walkAt ?? 0),
+    walk: stored.walk && stored.solvedAttempt === undefined ? (JSON.parse(stored.walk) as number[]) : [],
+    walkBy: stored.walkBy ?? null,
+    walkSeq: Number(stored.walkSeq ?? 0),
   };
 }
 
@@ -120,14 +119,69 @@ export async function openRoad(userId: string, day: string, mode: RoadMode): Pro
 }
 
 /**
+ * A walk change that came late: the same device already sent a newer change.
+ * Changes from one device are ordered by its own count, never by its clock.
+ * Between devices, the change that reaches the server last wins: a player
+ * moves to another device only after the last one stopped.
+ */
+function isStale(stored: StoredRun, stamp: WalkStamp): boolean {
+  return stored.walkBy === stamp.by && stamp.seq <= Number(stored.walkSeq ?? 0);
+}
+
+type WalkChange = { set?: Record<string, string>; del?: string[] };
+
+const LOCK_SECONDS = 5;
+const LOCK_TRIES = 40;
+const LOCK_WAIT_MS = 50;
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Read the run, decide the walk change, and write it, with no other walk
+ * change between the read and the write. A short lock on the run does this:
+ * an older save can never write over a newer one that came between. The
+ * lock ends by itself after a few seconds if a request dies holding it.
+ */
+async function changeWalk(
+  userId: string,
+  day: string,
+  mode: RoadMode,
+  decide: (stored: StoredRun) => WalkChange | null,
+): Promise<StoredRun> {
+  const key = runKey(userId, day, mode);
+  const lock = `lock:${key}`;
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  for (let round = 0; round < LOCK_TRIES; round += 1) {
+    await redis.set(lock, token, { nx: true, expiration: new Date(Date.now() + LOCK_SECONDS * 1000) });
+    // Read the lock back: the reply of a set with nx differs between clients.
+    if ((await redis.get(lock)) === token) {
+      try {
+        const stored = await read(userId, day, mode);
+        const change = decide(stored);
+        if (!change) return stored;
+        if (change.set) await redis.hSet(key, change.set);
+        if (change.del?.length) await redis.hDel(key, change.del);
+        await remember(userId, key);
+        const next: StoredRun = { ...stored, ...change.set };
+        for (const field of change.del ?? []) delete next[field as keyof StoredRun];
+        return next;
+      } finally {
+        if ((await redis.get(lock)) === token) await redis.del(lock);
+      }
+    }
+    await sleep(LOCK_WAIT_MS);
+  }
+  throw new RunError(409, 'The road is busy. Try again.');
+}
+
+/**
  * Keep the walk in progress on the server. Only a legal walk that has not
  * failed is kept: a solve the server has not confirmed is kept too, so it can
  * be sent again from another app version or device. A solved road keeps none.
  *
- * `at` is the device time of the move. Saves can arrive out of order (a slow
- * request, a save sent as the page closed), so a save older than the newest
- * save, reset or end is refused. A walk of one tile is a reset: it is kept as
- * no walk, with its time, so it wins over an older, longer walk.
+ * Saves can arrive out of order (a slow request, a save sent as the page
+ * closed), so a late save is refused (see isStale). A walk of one tile is a
+ * reset: it is kept as no walk, with its stamp, so it wins over an older,
+ * longer walk.
  */
 export async function saveWalk(
   userId: string,
@@ -135,16 +189,17 @@ export async function saveWalk(
   mode: RoadMode,
   road: PublicRoad,
   path: number[],
-  at: number,
+  stamp: WalkStamp,
 ): Promise<void> {
   await assertModeOpen(userId, day, mode);
   const state = replayRoute(road.board, road.target, path);
   if (!state) throw new RunError(400, 'Not a legal route');
   if (state.outcome && state.outcome !== 'solved') return;
-  const stored = await read(userId, day, mode);
-  if (stored.solvedAttempt !== undefined) return;
-  if (at <= Number(stored.walkAt ?? 0)) return;
-  await write(userId, day, mode, { walk: JSON.stringify(path.length <= 1 ? [] : path), walkAt: String(at) });
+  await changeWalk(userId, day, mode, (stored) => {
+    if (stored.solvedAttempt !== undefined || isStale(stored, stamp)) return null;
+    const walk = JSON.stringify(path.length <= 1 ? [] : path);
+    return { set: { walk, walkBy: stamp.by, walkSeq: String(stamp.seq) } };
+  });
 }
 
 /**
@@ -212,7 +267,7 @@ export async function finishTry(
   mode: RoadMode,
   road: PublicRoad,
   path: number[],
-  at?: number,
+  stamp?: WalkStamp,
 ): Promise<{ outcome: 'solved' | 'wrong-exit' | 'dead-end'; score: number; run: PlayerRun | null }> {
   const state = replayRoute(road.board, road.target, path);
   if (!state || !state.outcome) throw new RunError(400, 'Not a finished route');
@@ -221,14 +276,18 @@ export async function finishTry(
   const userId = player.id;
 
   await assertModeOpen(userId, day, mode);
-  // The walk has ended, failed or solved: no walk is in progress now. The end
-  // keeps its time, so a save of this walk that arrives late is refused.
-  await redis.hDel(runKey(userId, day, mode), ['walk']);
-  const { walk: _ended, ...stored } = await read(userId, day, mode);
-  if (at !== undefined && at > Number(stored.walkAt ?? 0)) {
-    stored.walkAt = String(at);
-    await write(userId, day, mode, { walkAt: stored.walkAt });
-  }
+  // The walk has ended: no walk is in progress now. The end keeps its stamp,
+  // so a save of this walk that arrives late is refused. A failed finish
+  // that arrives late (the same device has walked on since) leaves the newer
+  // walk alone; it still counts below, because the walk did happen. A solve
+  // always clears the walk: a solved road keeps none.
+  const { walk: _ended, ...stored } = await changeWalk(userId, day, mode, (now) => {
+    if (outcome !== 'solved' && stamp && isStale(now, stamp)) return null;
+    return {
+      del: ['walk'],
+      ...(stamp && !isStale(now, stamp) ? { set: { walkBy: stamp.by, walkSeq: String(stamp.seq) } } : {}),
+    };
+  });
   // The trap counts each player's first finished try, once.
   if (Number(stored.attempts ?? 0) <= 1 && (await redis.hSetNX(runKey(userId, day, mode), 'walked', '1'))) {
     await remember(userId, runKey(userId, day, mode));

@@ -112,37 +112,18 @@ test('the walk in progress is kept on the server, and a walk of one tile clears 
   };
   const board = opened.road.board;
   const next = [...startRun(board).active][0]!;
-  expect((await post('/walk', { mode: 'classic', path: [board.start, next], at: 100 })).status).toBe(200);
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [board.start, next], walkAt: 100 });
+  const by = 'phone';
+  expect((await post('/walk', { mode: 'classic', path: [board.start, next], stamp: { by, seq: 1 } })).status).toBe(200);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [board.start, next], walkBy: by, walkSeq: 1 });
 
-  expect((await post('/walk', { mode: 'classic', path: [board.start, 99], at: 101 })).status).toBe(400);
+  expect((await post('/walk', { mode: 'classic', path: [board.start, 99], stamp: { by, seq: 2 } })).status).toBe(400);
   expect((await post('/walk', { mode: 'classic', path: [board.start, next] })).status).toBe(400);
-  expect((await post('/walk', { mode: 'classic', path: [board.start], at: 102 })).status).toBe(200);
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkAt: 102 });
+  expect((await post('/walk', { mode: 'classic', path: [board.start], stamp: { by, seq: 3 } })).status).toBe(200);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 3 });
 });
 
-test('a walk save that arrives late never brings back an older walk', async ({ userId }) => {
-  const { startRun } = await import('../../shared/run');
-  const opened = (await (await post('/open', { mode: 'classic' })).json()) as {
-    road: { board: Parameters<typeof startRun>[0] };
-  };
-  const board = opened.road.board;
-  const next = [...startRun(board).active][0]!;
-  const longer = [board.start, next];
-
-  // An undo saved at 200, then the longer walk from before it arrives late.
-  await post('/walk', { mode: 'classic', path: longer, at: 150 });
-  await post('/walk', { mode: 'classic', path: [board.start], at: 200 });
-  await post('/walk', { mode: 'classic', path: longer, at: 150 });
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkAt: 200 });
-
-  // A newer walk wins again.
-  await post('/walk', { mode: 'classic', path: longer, at: 250 });
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: longer, walkAt: 250 });
-});
-
-test('a walk save that arrives after the finish of its walk is refused', async ({ userId }) => {
-  const { moveTo, startRun } = await import('../../shared/run');
+async function openClassic() {
+  const { startRun, moveTo } = await import('../../shared/run');
   const opened = (await (await post('/open', { mode: 'classic' })).json()) as {
     road: { board: Parameters<typeof startRun>[0]; target: number };
   };
@@ -154,16 +135,52 @@ test('a walk save that arrives after the finish of its walk is refused', async (
     if (moved.kind === 'denied') throw new Error('no move');
     state = moved.state;
   }
-  const ended = state.path;
-  const before = ended.slice(0, -1);
+  return { board, ended: state.path, before: state.path.slice(0, -1), short: state.path.slice(0, 2) };
+}
 
+test('a late save from the same device never brings back an older walk', async ({ userId }) => {
+  const { board, short } = await openClassic();
+  const by = 'phone';
+  // An undo (count 2), then the longer walk from before it (count 1) arrives late.
+  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by, seq: 2 } });
+  await post('/walk', { mode: 'classic', path: short, stamp: { by, seq: 1 } });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 2 });
+  // A newer change wins again.
+  await post('/walk', { mode: 'classic', path: short, stamp: { by, seq: 3 } });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: short, walkSeq: 3 });
+});
+
+test('between devices, the change that arrives last wins, whatever their clocks say', async ({ userId }) => {
+  const { board, short } = await openClassic();
+  // The tablet's count is far ahead of the phone's: counts of two devices are not compared.
+  await post('/walk', { mode: 'classic', path: short, stamp: { by: 'tablet', seq: 900 } });
+  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'phone', seq: 4 } });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'phone', walkSeq: 4 });
+});
+
+test('saves that run at the same time never write over a newer one', async ({ userId }) => {
+  const { board, short } = await openClassic();
+  const by = 'phone';
+  // Many saves at once, out of order. The highest count must win.
+  const saves = [5, 2, 9, 1, 7, 3, 8, 4, 6].map((seq) =>
+    post('/walk', { mode: 'classic', path: seq === 9 ? [board.start] : short, stamp: { by, seq } }),
+  );
+  await Promise.all(saves);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 9 });
+});
+
+test('a late failed finish never clears a newer walk, and a late save never revives a finished one', async ({ userId }) => {
+  const { ended, before, short } = await openClassic();
+  const by = 'phone';
   await post('/start', { mode: 'classic' });
-  expect((await post('/finish', { mode: 'classic', path: ended, at: 300 })).status).toBe(200);
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkAt: 300 });
-  // The save of the walk before its last step was sent first but comes last.
-  await post('/walk', { mode: 'classic', path: before, at: 290 });
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [] });
-  // The next try is newer, so it is kept.
-  await post('/walk', { mode: 'classic', path: before, at: 310 });
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: before });
+
+  // The finish (count 2) arrives after the next try's walk (count 3): the walk stays.
+  await post('/walk', { mode: 'classic', path: short, stamp: { by, seq: 3 } });
+  expect((await post('/finish', { mode: 'classic', path: ended, stamp: { by, seq: 2 } })).status).toBe(200);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: short, walkSeq: 3 });
+
+  // A finish in order clears the walk, and the save before it, arriving late, is refused.
+  expect((await post('/finish', { mode: 'classic', path: ended, stamp: { by, seq: 5 } })).status).toBe(200);
+  await post('/walk', { mode: 'classic', path: before, stamp: { by, seq: 4 } });
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 5 });
 });

@@ -55,9 +55,16 @@ export type PlayerRun = {
    * Empty when no walk is in progress.
    */
   walk: number[];
-  /** Device time of the newest walk save, reset or end. 0 when none. */
-  walkAt: number;
+  /** The device that made the newest walk change (null: none yet), and its count for it. */
+  walkBy: string | null;
+  walkSeq: number;
 };
+
+/**
+ * Marks one walk change: the device (a random id kept in that app version's
+ * storage) and its own count of changes, which only goes up.
+ */
+export type WalkStamp = { by: string; seq: number };
 
 export type RoadResponse = {
   road: PublicRoad;
