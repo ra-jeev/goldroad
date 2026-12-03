@@ -159,13 +159,13 @@ const showStart = ref(false);
 const sealed = ref(false);
 /** An /open request is on its way. */
 const opening = ref(false);
-/** The board is covered: the Start screen, or a sealed board under the guide. */
-const covered = computed(() => showStart.value || sealed.value || switching.value);
 /**
  * The first load is not complete. On open the game can load Classic and then
  * Expedition, so show nothing of either until the right screen is known.
  */
 const booting = ref(true);
+/** The board is hidden: keys and taps must not reach it. */
+const covered = computed(() => booting.value || showStart.value || sealed.value || switching.value);
 /** Modes opened in this visit, by Start, Continue or closing the guide. */
 const startedModes = new Set<RoadMode>();
 function needsStart(): boolean {
