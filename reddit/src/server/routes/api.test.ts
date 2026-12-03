@@ -82,6 +82,29 @@ test('the Classic board says when Expedition was left unfinished', async ({ user
   expect(((await after.json()) as { other: unknown }).other).toMatchObject({ solved: false, started: true });
 });
 
+const post = (path: string, body: unknown) =>
+  api.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+test('before Start the board has no coin values; Start sends the full board', async ({ userId }) => {
+  await remember(userId, `run:${userId}:2000-01-01:classic`);
+  const sealed = (await (await api.request('/road?mode=classic')).json()) as {
+    sealed: boolean;
+    road: { board: { tiles: number[] } };
+  };
+  expect(sealed.sealed).toBe(true);
+  expect(sealed.road.board.tiles.every((value) => value === 0)).toBe(true);
+
+  const opened = (await (await post('/open', { mode: 'classic' })).json()) as {
+    road: { board: { tiles: number[] } };
+    run: { started: boolean };
+  };
+  expect(opened.road.board.tiles.some((value) => value > 0)).toBe(true);
+  expect(opened.run.started).toBe(true);
+
+  const again = (await (await api.request('/road?mode=classic')).json()) as { sealed: boolean };
+  expect(again.sealed).toBe(false);
+});
+
 test('the walk checkpoint endpoint is no longer available', async () => {
   const response = await api.request('/walk', {
     method: 'POST',
