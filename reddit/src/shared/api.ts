@@ -49,27 +49,7 @@ export type PlayerRun = {
   commented: boolean;
   /** True once the solve clock runs: the player pressed Start or took a step. */
   started: boolean;
-  /**
-   * The walk in progress, kept on the server so it survives a closed app, a
-   * new app version (each has its own browser storage) and another device.
-   * Empty when no walk is in progress.
-   */
-  walk: number[];
-  /** The device that made the walk change now in force (null: none, or an old app version), and its count. */
-  walkBy: string | null;
-  walkSeq: number;
-  /** The server's number for that change. A device keeps the number its own changes are based on. */
-  walkRev: number;
 };
-
-/**
- * Marks one walk change: the device (a random id kept in that app version's
- * storage) and its own count of changes, which only goes up.
- */
-export type WalkStamp = { by: string; seq: number };
-
-/** The walk change in force after a save: which device made it, and its number. */
-export type WalkResponse = Pick<PlayerRun, 'walkBy' | 'walkRev'>;
 
 export type RoadResponse = {
   road: PublicRoad;
