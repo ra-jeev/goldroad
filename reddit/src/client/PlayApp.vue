@@ -160,7 +160,12 @@ const sealed = ref(false);
 /** An /open request is on its way. */
 const opening = ref(false);
 /** The board is covered: the Start screen, or a sealed board under the guide. */
-const covered = computed(() => showStart.value || sealed.value);
+const covered = computed(() => showStart.value || sealed.value || switching.value);
+/**
+ * The first load is not complete. On open the game can load Classic and then
+ * Expedition, so show nothing of either until the right screen is known.
+ */
+const booting = ref(true);
 /** Modes opened in this visit, by Start, Continue or closing the guide. */
 const startedModes = new Set<RoadMode>();
 function needsStart(): boolean {
@@ -255,6 +260,7 @@ onMounted(async () => {
   showResult.value = hasResult.value;
   showGuide.value = !!road.value && !showResult.value && !guideSeen();
   showStart.value = needsStart();
+  booting.value = false;
 });
 
 async function load(next: RoadMode) {
@@ -791,7 +797,7 @@ function onKeydown(event: KeyboardEvent) {
 <template>
   <main ref="playEl" class="play" tabindex="-1">
     <p v-if="error" class="notice" role="alert">Could not load the road. {{ error }}</p>
-    <p v-else-if="!road || !run" class="notice">{{ UI_COPY.runtime.loadingGame }}</p>
+    <p v-else-if="booting || !road || !run" class="notice">{{ UI_COPY.runtime.loadingGame }}</p>
     <template v-else>
       <div class="topbar" :inert="covered">
       <button type="button" class="corner corner--left" aria-label="How to play" @click="showGuide = true">?</button>
@@ -978,16 +984,20 @@ function onKeydown(event: KeyboardEvent) {
         @commented="record && (record = { ...record, commented: true })"
       />
 
-      <section v-if="covered" class="start-screen" aria-labelledby="start-title">
+      <section v-if="showStart" class="start-screen" aria-labelledby="start-title">
         <h2 id="start-title" class="start-title">GoldRoad #{{ road.roadNo }}</h2>
         <p class="start-mode">{{ road.mode === 'classic' ? 'Classic' : 'Expedition' }} · Target {{ road.target }}</p>
         <p class="start-note">
           {{ resuming ? 'Your time is still running.' : 'Your time starts when you press Start.' }}
         </p>
-        <button v-if="showStart" type="button" class="start-button" :disabled="opening" @click="pressStart">
+        <button type="button" class="start-button" :disabled="opening" @click="pressStart">
           {{ opening ? 'Opening…' : resuming ? 'Continue' : 'Start' }}
         </button>
-        <p v-else-if="opening" class="start-note">Opening the road…</p>
+      </section>
+      <!-- The player already chose to play: a mode switch, or the guide closed.
+           Cover the board, with no Start screen, until it can be shown. -->
+      <section v-else-if="covered" class="start-screen" aria-live="polite">
+        <p v-if="opening || switching" class="start-note">Opening the road…</p>
       </section>
 
       <HowToPlay v-if="showGuide" :mode="mode" @close="closeGuide" />
