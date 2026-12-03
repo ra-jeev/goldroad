@@ -1,9 +1,10 @@
 import { redis } from '@devvit/web/server';
 import { createDevvitTest } from '@devvit/test/server/vitest';
 import { expect, vi } from 'vitest';
+import { pickWalk } from '../../client/savedRoute';
 import type { PublicRoad } from '../../shared/api';
 import { utcDay } from './day';
-import { finishTry, getRun, openRoad, startTry, useHint } from './runs';
+import { finishTry, getRun, openRoad, saveWalk, startTry, useHint } from './runs';
 import { deleteUserData } from './userIndex';
 
 const test = createDevvitTest();
@@ -149,6 +150,73 @@ test('all data of a user can be deleted', async () => {
   await deleteUserData(USER);
   expect(await getRun(USER, DAY, 'classic')).toMatchObject({ attempts: 0, solved: false });
   expect(await redis.hKeys(`user:${USER}`)).toEqual([]);
+});
+
+test('a walk log keeps its order after the former expiry period', async () => {
+  const logKey = `walks:${USER}:${DAY}:classic`;
+  const clock = vi.spyOn(Date, 'now');
+  const expire = vi.spyOn(redis, 'expire');
+  try {
+    const initialTime = Date.parse(`${DAY}T00:00:00Z`);
+    clock.mockReturnValue(initialTime);
+    await saveWalk(USER, DAY, 'classic', road, [0, 3], { by: 'phone', seq: 1 });
+    await saveWalk(USER, DAY, 'classic', road, [0, 3, 6], { by: 'phone', seq: 2 });
+    const cached = pickWalk(null, await getRun(USER, DAY, 'classic'));
+    expect(cached?.base).toBe(2);
+
+    clock.mockReturnValue(initialTime + 16 * 24 * 60 * 60 * 1000);
+    await saveWalk(USER, DAY, 'classic', road, [0], { by: 'tablet', seq: 1 });
+    const reset = await getRun(USER, DAY, 'classic');
+    expect(reset).toMatchObject({ walk: [], walkBy: 'tablet', walkRev: 3 });
+    expect(pickWalk(cached, reset)).toBeNull();
+    expect(expire.mock.calls.some(([key]) => key === logKey)).toBe(false);
+  } finally {
+    expire.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+test('a pending append cannot leave a gap after the former expiry period', async () => {
+  const logKey = `walks:${USER}:${DAY}:classic`;
+  const initialTime = Date.parse(`${DAY}T00:00:00Z`);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(initialTime);
+  const readLength = Promise.withResolvers<void>();
+  const resumeAppend = Promise.withResolvers<void>();
+  try {
+    for (let seq = 1; seq <= 3; seq += 1) {
+      await saveWalk(USER, DAY, 'classic', road, [0, 3], { by: 'phone', seq });
+    }
+    const hLen = redis.hLen.bind(redis);
+    const length = vi.spyOn(redis, 'hLen').mockImplementationOnce(async (key) => {
+      const slots = await hLen(key);
+      readLength.resolve();
+      await resumeAppend.promise;
+      return slots;
+    });
+    const pending = saveWalk(USER, DAY, 'classic', road, [0, 3, 6], { by: 'phone', seq: 4 });
+    try {
+      await Promise.race([readLength.promise, pending]);
+      clock.mockReturnValue(initialTime + 16 * 24 * 60 * 60 * 1000);
+    } finally {
+      resumeAppend.resolve();
+      length.mockRestore();
+      await pending;
+    }
+    await saveWalk(USER, DAY, 'classic', road, [0], { by: 'tablet', seq: 1 });
+    expect(await redis.hKeys(logKey)).toHaveLength(5);
+    expect(await getRun(USER, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'tablet', walkRev: 5 });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test('deleting a user also deletes the walk log', async () => {
+  const logKey = `walks:${USER}:${DAY}:classic`;
+  await saveWalk(USER, DAY, 'classic', road, [0, 3], { by: 'phone', seq: 1 });
+  expect(await redis.hGetAll(logKey)).not.toEqual({});
+  await deleteUserData(USER);
+  expect(await redis.hGetAll(logKey)).toEqual({});
+  expect(await getRun(USER, DAY, 'classic')).toMatchObject({ walk: [], walkRev: 0 });
 });
 
 test('the clock starts when the board opens, not on the first step', async () => {

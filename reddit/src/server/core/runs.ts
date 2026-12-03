@@ -143,10 +143,13 @@ export async function openRoad(userId: string, day: string, mode: RoadMode): Pro
  * device in between never lets a late change back in. Between devices, the
  * change that arrived last wins: a player moves to another device only after
  * the last one stopped. Device clocks are never used.
+ *
+ * Keep this log for the lifetime of the run. Its slots are revisions that
+ * clients can still refer to, so they must not be reused. Expiring the key
+ * independently would also let an in-flight append recreate it at a stale
+ * slot. The user data index removes the log together with the run.
  */
 const walkLogKey = (userId: string, day: string, mode: RoadMode) => `walks:${userId}:${day}:${mode}`;
-/** The log of one road goes after this, as saved routes on the device do. */
-const WALK_LOG_SECONDS = 15 * 24 * 60 * 60;
 /** Far more than changes that can ever arrive together. */
 const MAX_SLOT_TRIES = 1000;
 
@@ -156,6 +159,7 @@ type WalkEntry = WalkStamp & { walk?: number[] };
 async function addWalkChange(userId: string, day: string, mode: RoadMode, entry: WalkEntry): Promise<void> {
   const key = walkLogKey(userId, day, mode);
   const value = JSON.stringify(entry);
+  await remember(userId, key);
   // The log has slots 1 to n, all full (each is written in one step), so
   // n + 1 is the first free slot. If another change takes it first, try
   // the next one.
@@ -164,10 +168,8 @@ async function addWalkChange(userId: string, day: string, mode: RoadMode, entry:
     if (tries >= MAX_SLOT_TRIES) throw new Error('Walk log is full');
     slot += 1;
   }
-  await redis.expire(key, WALK_LOG_SECONDS);
-  await remember(userId, key);
-  // The log now holds the walk. The walk of app version 1.0.13 goes, so it
-  // never comes back, also after the log expires.
+  // After a successful append the log is authoritative. Retire the legacy
+  // copy only once its replacement is visible.
   await redis.hDel(runKey(userId, day, mode), ['walk']);
 }
 
