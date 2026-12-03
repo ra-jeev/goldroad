@@ -129,10 +129,12 @@ export async function openRoad(userId: string, day: string, mode: RoadMode): Pro
 
 /**
  * Walk changes are kept in a log, one entry per change, and the walk is read
- * from the log. No change ever reads, then writes: a counter numbers each
- * change as it arrives, in one atomic step, and the log is read in that
- * order. So two changes at the same time, or a change that stops for a while
- * on its way, can never write over a newer change.
+ * from the log. A change takes the next free slot of the log, and its number
+ * and its entry are written in the same single step (hSetNX), so the log
+ * never has an empty slot and a reader never sees part of a change. The
+ * log is read in slot order: the order the changes arrived. Two changes at
+ * the same time, or a change that stops for a while on its way, can never
+ * write over a newer change, and the walk never moves back.
  *
  * A change has a stamp: the device that made it, and that device's own count
  * of changes, which only goes up. When the log is read, a change is skipped
@@ -143,28 +145,37 @@ export async function openRoad(userId: string, day: string, mode: RoadMode): Pro
  * the last one stopped. Device clocks are never used.
  */
 const walkLogKey = (userId: string, day: string, mode: RoadMode) => `walks:${userId}:${day}:${mode}`;
-const WALK_REV = 'rev';
-const ENTRY = 'e:';
 /** The log of one road goes after this, as saved routes on the device do. */
 const WALK_LOG_SECONDS = 15 * 24 * 60 * 60;
+/** Far more than changes that can ever arrive together. */
+const MAX_SLOT_TRIES = 1000;
 
 /** One change: a new walk, or the end of the walk (`walk` absent). */
 type WalkEntry = WalkStamp & { walk?: number[] };
 
 async function addWalkChange(userId: string, day: string, mode: RoadMode, entry: WalkEntry): Promise<void> {
   const key = walkLogKey(userId, day, mode);
-  const rev = await redis.hIncrBy(key, WALK_REV, 1);
-  await redis.hSet(key, { [`${ENTRY}${rev}`]: JSON.stringify(entry) });
+  const value = JSON.stringify(entry);
+  // The log has slots 1 to n, all full (each is written in one step), so
+  // n + 1 is the first free slot. If another change takes it first, try
+  // the next one.
+  let slot = (await redis.hLen(key)) + 1;
+  for (let tries = 0; !(await redis.hSetNX(key, String(slot), value)); tries += 1) {
+    if (tries >= MAX_SLOT_TRIES) throw new Error('Walk log is full');
+    slot += 1;
+  }
   await redis.expire(key, WALK_LOG_SECONDS);
   await remember(userId, key);
+  // The log now holds the walk. The walk of app version 1.0.13 goes, so it
+  // never comes back, also after the log expires.
+  await redis.hDel(runKey(userId, day, mode), ['walk']);
 }
 
 /** The walk now: the log read in arrival order (see above). */
 async function readWalk(userId: string, day: string, mode: RoadMode, stored: StoredRun): Promise<WalkView> {
   const log = await redis.hGetAll(walkLogKey(userId, day, mode));
   const entries = Object.entries(log)
-    .filter(([field]) => field.startsWith(ENTRY))
-    .map(([field, value]) => ({ rev: Number(field.slice(ENTRY.length)), ...(JSON.parse(value) as WalkEntry) }))
+    .map(([field, value]) => ({ rev: Number(field), ...(JSON.parse(value) as WalkEntry) }))
     .sort((a, b) => a.rev - b.rev);
   if (entries.length === 0) {
     // A walk kept by app version 1.0.13: no device, no count.

@@ -197,21 +197,36 @@ test('a device keeps its highest count, so a change from another device never le
   expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'tablet' });
 });
 
-test('a save that stops on its way, after it got its number, never writes over a newer change', async ({ userId }) => {
+test('a change takes its number and is written in one step, so the walk never moves back', async ({ userId }) => {
   const { board, short } = await openClassic();
   const key = `walks:${userId}:${DAY}:classic`;
-  // An old save gets its number, then stops before it writes.
-  const late = await redis.hIncrBy(key, 'rev', 1);
-  // A newer reset comes in and is written.
+  const seen: number[] = [];
+  const note = async () => seen.push((await getRun(userId, DAY, 'classic')).walkRev);
+  // The phone's reset (count 2) stops on its way. Meanwhile the tablet resets,
+  // and an older phone save (count 1) arrives.
+  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'tablet', seq: 1 } });
+  await note();
+  await post('/walk', { mode: 'classic', path: short, stamp: { by: 'phone', seq: 1 } });
+  await note();
+  // The stopped reset goes on: it takes the next slot, after the others.
   await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'phone', seq: 2 } });
-  // The old save goes on and writes.
-  await redis.hSet(key, { [`e:${late}`]: JSON.stringify({ by: 'phone', seq: 1, walk: short }) });
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 2 });
-  // The same with another device's old save: it arrived first, so the reset still wins.
-  const lateOther = await redis.hIncrBy(key, 'rev', 1);
-  await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'phone', seq: 3 } });
-  await redis.hSet(key, { [`e:${lateOther}`]: JSON.stringify({ by: 'tablet', seq: 9, walk: short }) });
-  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'phone', walkSeq: 3 });
+  await note();
+  expect(seen).toEqual([1, 2, 3]);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'phone', walkSeq: 2 });
+  // Slots are only full, from 1 up, never with a gap.
+  expect(Object.keys(await redis.hGetAll(key)).map(Number).sort((a, b) => a - b)).toEqual([1, 2, 3]);
+});
+
+test('when another change takes the free slot first, a change takes the next one', async ({ userId }) => {
+  const { board, short } = await openClassic();
+  const key = `walks:${userId}:${DAY}:classic`;
+  await post('/walk', { mode: 'classic', path: short, stamp: { by: 'phone', seq: 1 } });
+  const saves = [2, 3, 4, 5, 6].map((seq) =>
+    post('/walk', { mode: 'classic', path: seq === 6 ? [board.start] : short, stamp: { by: 'phone', seq } }),
+  );
+  await Promise.all(saves);
+  expect(Object.keys(await redis.hGetAll(key)).map(Number).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkSeq: 6 });
 });
 
 test('a walk kept by app version 1.0.13 is resumed, and the next change replaces it', async ({ userId }) => {
@@ -220,6 +235,9 @@ test('a walk kept by app version 1.0.13 is resumed, and the next change replaces
   expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: short, walkBy: null, walkRev: 0 });
   await post('/walk', { mode: 'classic', path: [board.start], stamp: { by: 'phone', seq: 1 } });
   expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: 'phone' });
+  // The old walk is gone, so it does not come back when the log expires.
+  await redis.del(`walks:${userId}:${DAY}:classic`);
+  expect(await getRun(userId, DAY, 'classic')).toMatchObject({ walk: [], walkBy: null });
 });
 
 test('/walk says which change is now in force', async () => {
