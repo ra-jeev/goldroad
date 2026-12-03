@@ -9,7 +9,12 @@
 // the game falls back to that copy.
 import type { RoadMode } from '../shared/api';
 
-type SavedRoute = { path: number[]; started: boolean };
+/**
+ * `at` is the device time of the last change. The newer of this copy and the
+ * server copy wins. A reset is kept as a walk of one tile, so it wins over
+ * an older, longer walk on the server.
+ */
+export type SavedRoute = { path: number[]; started: boolean; at: number };
 
 const PREFIX = 'goldroad:route:';
 const key = (who: string, day: string, mode: RoadMode) => `${PREFIX}${who}:${day}:${mode}`;
@@ -25,7 +30,7 @@ export function loadRoute(who: string, day: string, mode: RoadMode): SavedRoute 
     const raw = localStorage.getItem(key(who, day, mode));
     if (!raw) return null;
     const saved = JSON.parse(raw) as SavedRoute;
-    return Array.isArray(saved.path) ? saved : null;
+    return Array.isArray(saved.path) ? { ...saved, at: Number(saved.at) || 0 } : null;
   } catch {
     return null;
   }

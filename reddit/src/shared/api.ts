@@ -55,6 +55,8 @@ export type PlayerRun = {
    * Empty when no walk is in progress.
    */
   walk: number[];
+  /** Device time of the newest walk save, reset or end. 0 when none. */
+  walkAt: number;
 };
 
 export type RoadResponse = {

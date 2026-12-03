@@ -43,16 +43,16 @@ export const fetchRoad = (mode: RoadMode) => request<RoadResponse>(`/api/road?mo
 export const postOpen = (mode: RoadMode) => request<OpenResponse>('/api/open', { mode });
 
 /** Keep the walk in progress on the server. keepalive lets it finish as the page closes. */
-export const postWalk = (mode: RoadMode, path: number[], keepalive = false) =>
-  request<{ ok: boolean }>('/api/walk', { mode, path }, keepalive);
+export const postWalk = (mode: RoadMode, path: number[], at: number, keepalive = false) =>
+  request<{ ok: boolean }>('/api/walk', { mode, path, at }, keepalive);
 
 export const postStart = (mode: RoadMode) => request<StartResponse>('/api/start', { mode });
 
 export const postHint = (mode: RoadMode, path: number[], guide: number[]) =>
   request<HintResponse>('/api/hint', { mode, path, guide });
 
-export const postFinish = (mode: RoadMode, path: number[]) =>
-  request<FinishResponse>('/api/finish', { mode, path });
+export const postFinish = (mode: RoadMode, path: number[], at: number) =>
+  request<FinishResponse>('/api/finish', { mode, path, at });
 
 export const postComment = (mode: RoadMode) => request<CommentResponse>('/api/comment', { mode });
 
