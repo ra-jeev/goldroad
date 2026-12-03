@@ -176,12 +176,19 @@ test('a walk log keeps its order after the former expiry period', async () => {
   }
 });
 
+/** A promise and its resolve, as Promise.withResolvers (not in this TypeScript lib). */
+function resolvers() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
 test('a pending append cannot leave a gap after the former expiry period', async () => {
   const logKey = `walks:${USER}:${DAY}:classic`;
   const initialTime = Date.parse(`${DAY}T00:00:00Z`);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(initialTime);
-  const readLength = Promise.withResolvers<void>();
-  const resumeAppend = Promise.withResolvers<void>();
+  const readLength = resolvers();
+  const resumeAppend = resolvers();
   try {
     for (let seq = 1; seq <= 3; seq += 1) {
       await saveWalk(USER, DAY, 'classic', road, [0, 3], { by: 'phone', seq });
