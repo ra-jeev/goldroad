@@ -54,8 +54,14 @@ test('a new player gets the board, and the clock waits for the guide to close', 
 });
 
 test('the first hint works when the board shows no guide yet', async ({ userId }) => {
-  const road = await api.request('/road?mode=classic');
-  const { road: { board } } = (await road.json()) as { road: { board: { start: number } } };
+  await api.request('/road?mode=classic');
+  // Start: the clock runs and the full board comes.
+  const opened = await api.request('/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'classic' }),
+  });
+  const { road: { board } } = (await opened.json()) as { road: { board: { start: number } } };
   // The client sends the guide it shows. Before any hint, that is empty.
   const response = await api.request('/hint', {
     method: 'POST',

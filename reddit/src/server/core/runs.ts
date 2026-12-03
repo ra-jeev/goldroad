@@ -145,6 +145,10 @@ export async function useHint(
   if (!replayRoute(road.board, road.target, path)) throw new RunError(400, 'Not a legal route');
 
   const stored = await read(userId, day, mode);
+  // A hint shows the gold route, so it comes only once the clock runs: the
+  // game asks for one only after Start, and a script must not get the route
+  // for free before it.
+  if (stored.firstStartMs === undefined) throw new RunError(403, 'Press Start first');
   const run = toPublic(stored);
   const hint = computeHint(goldRoutes, path, run.guidePath);
   if (!hintRevealsNewTile(run.guidePath, hint.guidePath)) return { hint, run };
@@ -217,7 +221,10 @@ export async function finishTry(
   const now = Date.now();
   const started = Number(stored.firstStartMs ?? now);
   const seconds = Math.max(0, Math.round((now - started) / 1000));
-  const counted = now < dayEndMs(day);
+  // Only a timed solve goes on the board and the streak. The game always
+  // starts the clock (Start, or the first step) before a solve is possible,
+  // so a solve with no start comes from a script: it is kept, as practice.
+  const counted = stored.firstStartMs !== undefined && now < dayEndMs(day);
   const medal = calcMedalForAttempt(attempt, true);
   const fields: Record<string, string> = {
     attempts: String(attempt),

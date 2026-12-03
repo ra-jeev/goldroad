@@ -3,7 +3,7 @@ import { createDevvitTest } from '@devvit/test/server/vitest';
 import { expect, vi } from 'vitest';
 import type { PublicRoad } from '../../shared/api';
 import { utcDay } from './day';
-import { finishTry, getRun, openRoad, startTry, useHint } from './runs';
+import { finishTry, getRun, isCounted, openRoad, startTry, useHint } from './runs';
 import { deleteUserData } from './userIndex';
 
 const test = createDevvitTest();
@@ -92,6 +92,7 @@ test('a solve with no recorded start still counts as one try', async () => {
 });
 
 test('hints are counted on the server, one per new tile shown', async () => {
+  await openRoad(USER, DAY, 'classic');
   const first = await useHint(USER, DAY, 'classic', road, GOLD, [0]);
   expect(first.hint).toMatchObject({ kind: 'next-step', nextTileIndex: 3 });
   expect(first.run).toMatchObject({ hintsUsed: 1, hintsLeft: 4, guidePath: [0, 3] });
@@ -104,14 +105,33 @@ test('hints are counted on the server, one per new tile shown', async () => {
 });
 
 test('a hint that shows nothing new is free', async () => {
+  await openRoad(USER, DAY, 'classic');
   await redis.hSet(`run:${USER}:${DAY}:classic`, { hints: '2', guide: JSON.stringify(GOLD[0]) });
   const result = await useHint(USER, DAY, 'classic', road, GOLD, [0]);
   expect(result.run.hintsUsed).toBe(2);
 });
 
 test('the sixth hint is refused', async () => {
+  await openRoad(USER, DAY, 'classic');
   await redis.hSet(`run:${USER}:${DAY}:classic`, { hints: '5', guide: '[0,3]' });
   await expect(useHint(USER, DAY, 'classic', road, GOLD, [0, 3])).rejects.toMatchObject({ status: 429 });
+});
+
+test('no hint before Start: a hint shows the gold route, and the clock must run first', async () => {
+  await expect(useHint(USER, DAY, 'classic', road, GOLD, [0])).rejects.toMatchObject({ status: 403 });
+  expect(await getRun(USER, DAY, 'classic')).toMatchObject({ hintsUsed: 0, guidePath: [] });
+});
+
+test('a solve with no recorded start is kept as practice, never ranked', async () => {
+  const result = await finishTry(ME, DAY, 'classic', road, WINNING);
+  expect(result.run).toMatchObject({ solved: true, started: false });
+  expect(await isCounted(USER, DAY, 'classic')).toBe(false);
+});
+
+test('a solve after Start is ranked', async () => {
+  await openRoad(USER, DAY, 'classic');
+  await finishTry(ME, DAY, 'classic', road, WINNING);
+  expect(await isCounted(USER, DAY, 'classic')).toBe(true);
 });
 
 test('expedition stays locked until classic is solved', async () => {
